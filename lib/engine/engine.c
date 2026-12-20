@@ -388,6 +388,7 @@ static L3_Unit engine_object_rear_cutoff(const Engine_Object *object, const L3_B
 static bool engine_object_out_of_view(const Engine_Object *object, const L3_Bounds *bounds,
 				      L3_Mat4 matCamera)
 {
+	L3_Mat4 matWorld;
 	L3_Mat4 matFinal;
 
 	if (bounds == NULL) {
@@ -395,8 +396,8 @@ static bool engine_object_out_of_view(const Engine_Object *object, const L3_Boun
 	}
 
 	/* The same matrix L3_draw will use for this object */
-	L3_makeWorldMatrix(object->visual.transform, matFinal);
-	L3_mat4Xmat4(matFinal, matCamera);
+	L3_makeWorldMatrix(object->visual.transform, matWorld);
+	L3_worldMatXmat4(matWorld, matCamera, matFinal);
 
 	return L3_boundsOutOfView(bounds, matFinal, engine_camera.focalLength);
 }

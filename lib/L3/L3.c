@@ -2419,29 +2419,61 @@ void L3_rotate2DPoint(L3_Unit *x, L3_Unit *y, L3_Unit angle)
 L3_PERFORMANCE_FUNCTION
 void L3_makeWorldMatrix(L3_Transform3D worldTransform, L3_Mat4 m)
 {
-	L3_makeScaleMatrix(
-		worldTransform.scale.x,
-		worldTransform.scale.y,
-		worldTransform.scale.z,
-		m);
-
-	L3_Mat4 t;
+	/* This is scale x rotation x translation. Two of the three matrices are almost
+	 * empty, so the two 4x4 products are written out: nine multiplies instead of 128,
+	 * with the same result as going through L3_mat4Xmat4.
+	 */
+	L3_Mat4 r;
 
 	L3_makeRotationMatrixZXY(
 		worldTransform.rotation.x,
 		worldTransform.rotation.y,
 		worldTransform.rotation.z,
-		t);
+		r);
 
-	L3_mat4Xmat4(m,t);
+	for (uint8_t col = 0; col < 3; ++col)
+	{
+		m[col][0] = (worldTransform.scale.x * r[col][0]) / L3_F;
+		m[col][1] = (worldTransform.scale.y * r[col][1]) / L3_F;
+		m[col][2] = (worldTransform.scale.z * r[col][2]) / L3_F;
+	}
 
-	L3_makeTranslationMat(
-		worldTransform.translation.x,
-		worldTransform.translation.y,
-		worldTransform.translation.z,
-		t);
+	m[0][3] = worldTransform.translation.x;
+	m[1][3] = worldTransform.translation.y;
+	m[2][3] = worldTransform.translation.z;
 
-	L3_mat4Xmat4(m,t);
+	m[3][0] = 0;
+	m[3][1] = 0;
+	m[3][2] = 0;
+	m[3][3] = L3_F;
+}
+
+/* Relies on the last column of a world matrix being 0, 0, 0, L3_F to leave out the terms
+ * that are always zero.
+ */
+L3_PERFORMANCE_FUNCTION
+void L3_worldMatXmat4(L3_Mat4 world, L3_Mat4 m2, L3_Mat4 dst)
+{
+	for (uint8_t col = 0; col < 4; ++col)
+	{
+		const L3_Unit c0 = m2[col][0];
+		const L3_Unit c1 = m2[col][1];
+		const L3_Unit c2 = m2[col][2];
+
+		for (uint8_t row = 0; row < 3; ++row)
+		{
+			dst[col][row] =
+				(world[0][row] * c0) / L3_F +
+				(world[1][row] * c1) / L3_F +
+				(world[2][row] * c2) / L3_F;
+		}
+
+		dst[col][3] =
+			(world[0][3] * c0) / L3_F +
+			(world[1][3] * c1) / L3_F +
+			(world[2][3] * c2) / L3_F +
+			m2[col][3];
+	}
 }
 
 L3_PERFORMANCE_FUNCTION
@@ -2936,6 +2968,56 @@ void _L3_fillVertexCache(const L3_Model3D *model, L3_Mat4 matrix, L3_Unit focalL
 }
 #endif
 
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
+/* L3_triangleIsVisible for three cached vertices that are all behind the near plane.
+ * Same tests and same answer, but done before the triangle is written anywhere and with
+ * the backface test first, as it is the one rejecting the most triangles.
+ */
+static
+L3_PERFORMANCE_FUNCTION
+inline
+bool _L3_cachedTriangleIsVisible(const L3_CachedVertex *v0, const L3_CachedVertex *v1,
+				 const L3_CachedVertex *v2, uint8_t backfaceCulling)
+{
+	const L3_Unit x0 = v0->x, x1 = v1->x, x2 = v2->x;
+	const L3_Unit y0 = v0->y, y1 = v1->y, y2 = v2->y;
+	const L3_Unit z0 = v0->z, z1 = v1->z, z2 = v2->z;
+
+	if (backfaceCulling != 0)
+	{
+		const int8_t winding = L3_triangleWinding(x0, y0, x1, y1, x2, y2);
+
+		if ((backfaceCulling == 1 && winding > 0) ||
+		    (backfaceCulling == 2 && winding < 0))
+		{
+			return false;
+		}
+	}
+
+	#define clipTest(c,cmp,v)\
+		(c##0 cmp (v) && c##1 cmp (v) && c##2 cmp (v))
+	#define sizeTest(c, v)\
+		(abs(c##0 - c##1) > (v) || abs(c##1 - c##2) > (v) || abs(c##2 - c##0) > (v))
+
+	return !(
+#if L3_NEAR_CROSS_STRATEGY == 0
+		z0 <= L3_NEAR || z1 <= L3_NEAR || z2 <= L3_NEAR ||
+#else
+		clipTest(z,<=,L3_NEAR) ||
+#endif
+		clipTest(x,<,0) ||
+		clipTest(x,>=,L3_RESOLUTION_X) ||
+		clipTest(y,<,0) ||
+		clipTest(y,>,L3_RESOLUTION_Y) ||
+		sizeTest(x,L3_TRI_OVRFL) ||
+		sizeTest(y,L3_TRI_OVRFL) ||
+		sizeTest(z,L3_TRI_OVRFL));
+
+	#undef clipTest
+	#undef sizeTest
+}
+#endif
+
 static
 L3_PERFORMANCE_FUNCTION
 inline
@@ -2992,6 +3074,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 	bool cached;
 	bool fromCache;
 #endif
+	bool visible;
 
 	L3_Index objectIndex;
 
@@ -3019,8 +3102,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 		/* Object to World Matrix */
 		L3_makeWorldMatrix(triangleInfos.object->transform, matWorld);
 		/* View Matrix */
-		memcpy(matFinal, matWorld, sizeof(L3_Mat4));
-		L3_mat4Xmat4(matFinal, matCamera);
+		L3_worldMatXmat4(matWorld, matCamera, matFinal);
 
 		/* Compute single-vector direction in object space */
 		if (triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED) {
@@ -3063,7 +3145,14 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 				}
 				if (infront == 0)
 				{
-					/* Common case, no clipping: all there is to do is already cached */
+					/* Common case, no clipping: all there is to do is already cached,
+					 * and most triangles are rejected without being written out.
+					 */
+					if (!_L3_cachedTriangleIsVisible(v0, v1, v2,
+							triangleInfos.object->config.backfaceCulling))
+					{
+						continue;
+					}
 					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[0], v0->x, v0->y, v0->z, v0->z);
 					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[1], v1->x, v1->y, v1->z, v1->z);
 					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[2], v2->x, v2->y, v2->z, v2->z);
@@ -3071,6 +3160,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 					fromCache = true;
 				}
 			}
+			visible = fromCache;
 			if (!fromCache)
 #endif
 			{
@@ -3080,13 +3170,21 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 				triangleInfos.trianglePoints_object[2] = L3_getVertex(&triangleInfos, 2);
 				/* View + Projection applied to triangle vertices */
 				_L3_projectTriangle(triangleInfos.trianglePoints_object, triangleInfos.trianglePoints_screen.all, matFinal, camera.focalLength);
+
+				visible = L3_triangleIsVisible(triangleInfos.trianglePoints_screen.main[0],
+					triangleInfos.trianglePoints_screen.main[1],
+					triangleInfos.trianglePoints_screen.main[2],
+					triangleInfos.object->config.backfaceCulling);
 			}
 
-			if (L3_triangleIsVisible(triangleInfos.trianglePoints_screen.main[0],triangleInfos.trianglePoints_screen.main[1],triangleInfos.trianglePoints_screen.main[2],
-				triangleInfos.object->config.backfaceCulling))
+			if (visible)
 			{
-				/* Fetch object-space triangle normals if available */
-				if (triangleInfos.object->model->triangleNormals != 0) {
+				/* Fetch object-space triangle normals if available, and only for the
+				 * shading modes that use them: it is a flash read per drawn triangle.
+				 */
+				if ((triangleInfos.object->config.visible &
+				     (L3_VISIBLE_NORMALLIGHT | L3_VISIBLE_NORMALDIFF | L3_VISIBLE_LIGHTED)) &&
+				    triangleInfos.object->model->triangleNormals != 0) {
 					triangleInfos.triangleNormal.x = triangleInfos.object->model->triangleNormals[triangleInfos.triangleIndex*3+0];
 					triangleInfos.triangleNormal.y = triangleInfos.object->model->triangleNormals[triangleInfos.triangleIndex*3+1];
 					triangleInfos.triangleNormal.z = triangleInfos.object->model->triangleNormals[triangleInfos.triangleIndex*3+2];

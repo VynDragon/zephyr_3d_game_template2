@@ -473,6 +473,11 @@ void L3_makeRotationMatrixZXY(
 	L3_Mat4 m);
 
 void L3_makeWorldMatrix(L3_Transform3D worldTransform, L3_Mat4 m);
+
+/** dst = world x m2 for a world matrix made by L3_makeWorldMatrix: same result
+	as copying world to dst and calling L3_mat4Xmat4(dst, m2), but cheaper.
+	With the camera matrix as m2 this gives the model-view matrix. */
+void L3_worldMatXmat4(L3_Mat4 world, L3_Mat4 m2, L3_Mat4 dst);
 void L3_makeCameraMatrix(L3_Transform3D cameraTransform, L3_Mat4 m);
 
 /** Multiplies a vector by a matrix with normalization by
