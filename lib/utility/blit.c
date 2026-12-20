@@ -340,6 +340,27 @@ int blit_display_RGB565(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t s
 	return 0;
 }
 
+int blit_display_RGB565_subpixel(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t size_x, uint16_t size_y)
+{
+	struct display_buffer_descriptor buf_desc;
+	uint16_t buf[L3_RESOLUTION_X / 3];
+	buf_desc.buf_size = (size_x * 2) / 3;
+	buf_desc.width = size_x / 3;
+	buf_desc.height = 1;
+	buf_desc.pitch = size_x / 3;
+
+	for (int j = y; j < size_y; j += 1) {
+		for (int i = 0; i < size_x; i += 3) {
+			buf[i / 3] = (uint16_t)(buffer[i + j * size_x] & 0xF8U)
+				| ((uint16_t)(buffer[i + 2U + j * size_x] & 0xF8U) << 5U)
+				| ((uint16_t)(buffer[i + 1U + j * size_x] & 0xE0U) >> 5U)
+				| ((uint16_t)(buffer[i + 1U + j * size_x] & 0x1cU) << 0x1bU);
+		}
+		display_write(display_device, x / 3, y+j, &buf_desc, buf);
+	}
+	return 0;
+}
+
 int blit_select_for_me(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t size_x, uint16_t size_y)
 {
 	struct display_capabilities caps = {0};
@@ -350,6 +371,9 @@ int blit_select_for_me(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t si
 		return blit_display_L8(buffer, x, y, size_x, size_y);
 	}
 	if (caps.current_pixel_format == PIXEL_FORMAT_RGB_565 || caps.current_pixel_format == PIXEL_FORMAT_RGB_565X) {
+		if (L3_RESOLUTION_X == caps.x_resolution * 3) {
+			return blit_display_RGB565_subpixel(buffer, x, y, size_x, size_y);
+		}
 		return blit_display_RGB565(buffer, x, y, size_x, size_y);
 	}
 	if (caps.current_pixel_format == PIXEL_FORMAT_MONO10 || caps.current_pixel_format == PIXEL_FORMAT_MONO01) {
