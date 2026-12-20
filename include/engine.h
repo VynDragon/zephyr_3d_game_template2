@@ -36,6 +36,11 @@ int ENGINE_BLIT_FUNCTION(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t 
 #warning UI Display may end up being wrong, display > 1
 #endif
 
+/* Must be Process > Render > Blit */
+#define ENGINE_PROCESS_THREAD_PRIORITY	5
+#define ENGINE_RENDER_THREAD_PRIORITY	15
+#define ENGINE_BLIT_THREAD_PRIORITY	50
+
 typedef struct Engine_Object_s Engine_Object;
 typedef struct E_Particle_s E_Particle;
 typedef struct Engine_Scene_s Engine_Scene;

@@ -973,9 +973,6 @@ static void process_function(void *, void *, void *)
 		start_time = timing_counter_get();
 #endif
 		k_mutex_lock(&engine_objects_lock, K_FOREVER);
-		k_mutex_lock(&engine_render_lock, K_FOREVER);
-		build_render_list();
-		k_mutex_unlock(&engine_render_lock);
 		engine_pf();
 		if (engine_current_scene != NULL)
 			if (engine_current_scene->pf != NULL)
@@ -984,6 +981,11 @@ static void process_function(void *, void *, void *)
 		run_particles();
 		build_collider_list();
 		run_all_DObjects();
+
+		/* Last so list is built with transforms from the frame to render and not the previous' */
+		k_mutex_lock(&engine_render_lock, K_FOREVER);
+		build_render_list();
+		k_mutex_unlock(&engine_render_lock);
 
 		k_mutex_unlock(&engine_objects_lock);
 
@@ -1066,17 +1068,17 @@ int init_engine(Engine_pf pf)
 
 	k_thread_create(&render_thread, render_thread_stack, CONFIG_RENDER_THREAD_STACK,
 					render_function, NULL, NULL, NULL,
-					15, 0, K_NO_WAIT);
+					ENGINE_RENDER_THREAD_PRIORITY, 0, K_NO_WAIT);
 
 #ifdef CONFIG_BLIT_THREAD
 	k_thread_create(&blit_thread, blit_thread_stack, CONFIG_BLIT_THREAD_STACK,
 					blit_function, NULL, NULL, NULL,
-					50, 0, K_NO_WAIT);
+					ENGINE_BLIT_THREAD_PRIORITY, 0, K_NO_WAIT);
 #endif
 
 	k_thread_create(&process_thread, process_thread_stack, CONFIG_PROCESS_THREAD_STACK,
 					process_function, NULL, NULL, NULL,
-					5, 0, K_NO_WAIT);
+					ENGINE_PROCESS_THREAD_PRIORITY, 0, K_NO_WAIT);
 
 	return 0;
 }
