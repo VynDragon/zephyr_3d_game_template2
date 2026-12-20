@@ -36,7 +36,7 @@
 			multiplex-ratio = <0x3f>;
 			phase-length = <0x29>;
 			mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
-			grayscale-table = [04 06 08 0A 0C 0D 10 12 14 16 18 1C 20 24 3C];
+			grayscale-table = [02 04 06 08 0a 0c 0f 12 14 16 1a 1e 24 2c 3c];
 		};
 	};
 };

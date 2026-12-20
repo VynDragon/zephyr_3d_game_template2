@@ -8,30 +8,38 @@
 
 void utility_animation_process(Animation *animation)
 {
+	int64_t now = k_uptime_get();
+
+	if (animation->finished) {
+		return;
+	}
+
 	if (!animation->started) {
-		animation->last_tick = k_uptime_get();
+		animation->last_tick = now;
 		animation->frame_counter = 0;
 		animation->started = true;
 		animation->error = 0;
-	} else {
-		int64_t difference = k_uptime_get() - animation->last_tick;
-		animation->last_tick = k_uptime_get();
-		animation->error += difference;
-		while (animation->error > FRAME_TO_MS(animation->framerate)) {
-			animation->error -= FRAME_TO_MS(animation->framerate);
-			animation->frame_counter += 1;
-			if (animation->frame_counter >= animation->len)
-			{
-				if (!animation->loop) {
-					animation->finished = true;
-					return;
-				} else {
-					animation->frame_counter = 0;
-				}
+		for (int i = 0; i < animation->animated; i++) {
+			animation->pf[i](animation->objects[i], animation->objects_data[i], 0);
+		}
+		return;
+	}
+
+	animation->error += now - animation->last_tick;
+	animation->last_tick = now;
+	while (animation->error > FRAME_TO_MS(animation->framerate)) {
+		animation->error -= FRAME_TO_MS(animation->framerate);
+		animation->frame_counter += 1;
+		if (animation->frame_counter >= animation->len) {
+			if (!animation->loop) {
+				animation->finished = true;
+				return;
 			}
-			for (int i = 0; i < animation->animated; i++) {
-				animation->pf[i](animation->objects[i], animation->objects_data[i], animation->frame_counter);
-			}
+			animation->frame_counter = 0;
+		}
+		for (int i = 0; i < animation->animated; i++) {
+			animation->pf[i](animation->objects[i], animation->objects_data[i],
+					 animation->frame_counter);
 		}
 	}
 }
