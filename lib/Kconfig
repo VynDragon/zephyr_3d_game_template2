@@ -37,6 +37,10 @@ config DEFAULT_UI
 	bool "Default UI elements"
 	default y
 
+config PATHING
+	bool "Pathing"
+	default n
+
 endif
 
 if L3
@@ -44,5 +48,32 @@ if L3
 config L3_LIGHTS
 	bool "Light support"
 	default n
+
+config L3_VERTEX_CACHE_SIZE
+	int "Size of vertex cache"
+	default 2048
+	help
+	  Number of entries of the projected vertex cache used by L3_draw, 0 disables it.
+	  With the cache each vertex of a model is transformed and projected once per
+	  object and frame, in one sequential pass over the vertex array, instead of once
+	  per triangle using it. Costs 8 bytes of RAM per entry (16 with
+	  L3_USE_WIDER_TYPES). Models with more vertices than this are still drawn, through
+	  the slower per-triangle path.
+
+	  Caveats:
+	  - trianglePoints_object is not filled for cached vertex unless using light path.
+	  - _L3_triangleRemapBarycentrics not filled for cached triangles,
+	  but only used normally when triangle intersect screen, so when triangle is not cached.
+	  - This is wasted work on not-visible objects that were not culled earlier.
+
+config L3_VERTEX_CACHE_RELOCATION
+	bool "Place the vertex cache in a specific memory region"
+	default n
+	help
+	  Relocate the vertex cache.
+
+config L3_VERTEX_CACHE_LOCATION
+	string "Relocate L3 vertex cache to string region if defined"
+	default "BAD_REGION"
 
 endif

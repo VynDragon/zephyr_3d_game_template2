@@ -80,7 +80,7 @@ uint8_t _L3_projectedTriangleState = 0; // 0 = normal, 1 = cut, 2 = split
 L3_Vec4 _L3_triangleRemapBarycentrics[6];
 #endif
 
-#if L3_VERTEX_CACHE_SIZE
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
 /* A vertex of the object being drawn, after the model-view transform and projection.
  * x and y are only valid if z >= L3_NEAR: the vertices in front of the near plane need
  * the clipping done by _L3_projectTriangle, which starts again from the model data.
@@ -91,7 +91,12 @@ typedef struct {
 	L3_ScreenCoord	y;
 } L3_CachedVertex;
 
-static L3_CachedVertex L3_vertexCache[L3_VERTEX_CACHE_SIZE];
+#if CONFIG_L3_VERTEX_CACHE_RELOCATION
+static L3_CachedVertex L3_vertexCache[CONFIG_L3_VERTEX_CACHE_SIZE] \
+    Z_GENERIC_SECTION(CONFIG_L3_VERTEX_CACHE_LOCATION);
+#else
+static L3_CachedVertex L3_vertexCache[CONFIG_L3_VERTEX_CACHE_SIZE];
+#endif
 #endif
 
 L3_Unit			engine_light_distance_min = 0.25 * L3_F;
@@ -2592,9 +2597,9 @@ void _L3_mapProjectedVertexToScreen(L3_Vec4 *vertex, L3_Unit focalLength)
 }
 
 /** Projects a triangle to the screen. If enabled, a triangle can be potentially
-	subdivided into two if it crosses the near plane, in which case two projected
-	triangles are returned (the info about splitting or cutting the triangle is
-	passed in global variables, see above). */
+subdivided into two if it crosses the near plane, in which case two projected
+triangles are returned (the info about splitting or cutting the triangle is
+passed in global variables, see above). */
 L3_PERFORMANCE_FUNCTION
 void _L3_projectTriangle(
 	L3_Vec4 untransformed[3],
@@ -2732,7 +2737,7 @@ void _L3_projectTriangle(
 	_L3_mapProjectedVertexToScreen(&transformed[2],focalLength);
 }
 
-#if L3_VERTEX_CACHE_SIZE
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
 /* Transforms and projects all the vertices of a model once. This reads the vertex array
  * front to back, where the per-triangle path jumps around in it through the indices.
  */
@@ -2821,7 +2826,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 	L3_TriangleInfo	triangleInfos;
 	L3_Vec4 transformed_normal_light;
 	int draw;
-#if L3_VERTEX_CACHE_SIZE
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
 	bool cached;
 	bool fromCache;
 #endif
@@ -2867,8 +2872,8 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 
 		L3_Index triangleCount = triangleInfos.object->model->triangleCount;
 
-#if L3_VERTEX_CACHE_SIZE
-		cached = triangleInfos.object->model->vertexCount <= L3_VERTEX_CACHE_SIZE;
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
+		cached = triangleInfos.object->model->vertexCount <= CONFIG_L3_VERTEX_CACHE_SIZE;
 		if (cached)
 		{
 			_L3_fillVertexCache(triangleInfos.object->model, matFinal, camera.focalLength);
@@ -2878,7 +2883,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 		for (triangleInfos.triangleIndex = 0; triangleInfos.triangleIndex < triangleCount;
 		     triangleInfos.triangleIndex++)
 		{
-#if L3_VERTEX_CACHE_SIZE
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
 			fromCache = false;
 			if (cached)
 			{
@@ -2941,7 +2946,7 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 				triangleInfos.light_cnt = 0;
 				/* Calculate light vectors dot product in object space, relative to triangle position */
 				if((triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED) && triangleInfos.object->model->triangleNormals != 0) {
-#if L3_VERTEX_CACHE_SIZE
+#if CONFIG_L3_VERTEX_CACHE_SIZE > 0
 					if (fromCache)
 					{
 						/* Not fetched yet */

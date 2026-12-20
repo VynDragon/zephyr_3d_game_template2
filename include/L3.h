@@ -202,16 +202,6 @@ Smaller is nicer but slower. */
 #define L3_INVERTED_Z_OFFSET		(1 << 12)
 #define L3_INVERTED_Z_BOTTOM_SHIFT	5
 
-/** Number of entries of the projected vertex cache used by L3_draw, 0 disables it.
-With the cache each vertex of a model is transformed and projected once per
-object and frame, in one sequential pass over the vertex array, instead of once
-per triangle using it. Costs 8 bytes of RAM per entry (16 with
-L3_USE_WIDER_TYPES). Models with more vertices than this are still drawn, through
-the slower per-triangle path. */
-#ifndef L3_VERTEX_CACHE_SIZE
-#define L3_VERTEX_CACHE_SIZE 1280
-#endif
-
 /** Affects the L3_computeModelNormals function. See its description for
 details. */
 #define L3_NORMAL_COMPUTE_MAXIMUM_AVERAGE 6

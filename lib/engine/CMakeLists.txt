@@ -14,6 +14,12 @@ engine_UI_mock.c
 )
 endif()
 
+if (CONFIG_PATHING)
+zephyr_library_sources(
+pathing.c
+)
+endif()
+
 zephyr_code_relocate(FILES
 engine.c
 engine_UI.c
