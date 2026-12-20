@@ -23,5 +23,14 @@ endif()
 
 if(CONFIG_ENGINE_DATA_RELOCATION)
     zephyr_library_sources(data_relocation.c)
-    zephyr_linker_sources(ROM_SECTIONS engine_data.ld)
+
+    # One pair of input section lines per file pattern of the option
+    separate_arguments(engine_data_files UNIX_COMMAND "${CONFIG_ENGINE_DATA_RELOCATION_FILES}")
+    set(ENGINE_DATA_RELOCATION_INPUTS "")
+    foreach(pattern IN LISTS engine_data_files)
+        string(APPEND ENGINE_DATA_RELOCATION_INPUTS
+               "\t\"${pattern}\"(.rodata)\n\t\"${pattern}\"(\".rodata.*\")\n")
+    endforeach()
+    configure_file(engine_data.ld.in ${CMAKE_CURRENT_BINARY_DIR}/engine_data.ld @ONLY)
+    zephyr_linker_sources(ROM_SECTIONS ${CMAKE_CURRENT_BINARY_DIR}/engine_data.ld)
 endif()

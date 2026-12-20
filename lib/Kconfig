@@ -101,7 +101,8 @@ config ENGINE_DATA_RELOCATION_FILES
 	default "*main.c.obj"
 	depends on ENGINE_DATA_RELOCATION
 	help
-	  Linker file name pattern, matched against the object files of the build.
+	  Linker file name patterns separated by spaces, matched against the
+	  object files of the build: "*main.c.obj *map.c.obj" for example.
 
 config ENGINE_DATA_RELOCATION_INIT_PRIORITY
 	int "Init priority of the copy of the relocated data"
