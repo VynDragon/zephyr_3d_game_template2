@@ -18,13 +18,13 @@ LOG_MODULE_REGISTER(engine);
 /* ------------------------------------------------------------------------------------------- */
 
 static Engine_Object		engine_objects[CONFIG_MAX_OBJECTS] = {0};
-static uint32_t				engine_objects_count = 0;
+static uint32_t			engine_objects_count = 0;
 
 static const Engine_Object	*static_engine_objects;
-static uint32_t				static_engine_objects_count;
-static bool					static_engine_objects_enabled = false;
+static uint32_t			static_engine_objects_count;
+static bool				static_engine_objects_enabled = false;
 static const Filter_f		*static_engine_filters;
-static size_t				static_engine_filters_count;
+static size_t			static_engine_filters_count;
 
 typedef struct E_Collider_pair_t {
 	const E_Collider	*collider;
@@ -32,15 +32,15 @@ typedef struct E_Collider_pair_t {
 } E_Collider_pair;
 
 static E_Collider_pair		engine_colliders[ENGINE_MAX_COLLIDERS];
-static uint32_t				engine_colliders_count = 0;
+static uint32_t			engine_colliders_count = 0;
 
-static E_Particle			engine_particles[ENGINE_MAX_PARTICLES];
+static E_Particle		engine_particles[ENGINE_MAX_PARTICLES];
 
-Engine_DObject				engine_dynamic_objects[ENGINE_MAX_DOBJECTS];
-uint32_t					engine_dynamic_objects_count = 0;
+Engine_DObject			engine_dynamic_objects[ENGINE_MAX_DOBJECTS];
+uint32_t			engine_dynamic_objects_count = 0;
 
-static Filter_f				engine_filters[ENGINE_MAX_FILTERS];
-static size_t				engine_filters_count = 0;
+static Filter_f			engine_filters[ENGINE_MAX_FILTERS];
+static size_t			engine_filters_count = 0;
 
 K_MUTEX_DEFINE(engine_objects_lock);
 K_MUTEX_DEFINE(engine_render_lock);

@@ -40,8 +40,10 @@ static k_timepoint_t inline L3_FPS_TIMEPOINT(uint64_t fps)
 #pragma GCC pop_options
 
 
+#define L3_FAR_DEPTH				(L3_RESOLUTION_X * L3_F / 6)
+
 #define L3_MAX_OBJECTS	0x2FF
-#define L3_MAX_LIGHTS	0x10
+#define L3_MAX_LIGHTS	0x8
 
 #define L3_VISIBLE_INVISIBLE			0
 
@@ -583,18 +585,21 @@ typedef struct {
 	L3_Vec4		pos[4];
 	L3_Vec4		dir[4];
 	L3_Unit		dot[4];
+	L3_Unit		dist[4];
 	const L3_Object	*light;
 } L3_Pixel_Light;
 
 typedef struct
 {
 	const L3_Object *object;
-	L3_Index triangleIndex; ///< Triangle index within the model.
-	L3_ScreenCoord triangleSize[2]; /**< Rasterized triangle width and height, can be used e.g. for MIP mapping. */
-	#ifdef CONFIG_L3_LIGHTS
-	L3_Pixel_Light		lights[L3_MAX_LIGHTS];
-	#endif
-	L3_Index		light_cnt;
+	/* Triangle index within the model.*/
+	L3_Index triangleIndex;
+	/**< Rasterized triangle width and height, can be used e.g. for MIP mapping. */
+	L3_ScreenCoord triangleSize[2];
+	/* Per-triangle texture cache, kept next to the fields the pixel function reads */
+	const L3_Texture	*texture;
+	const L3_Unit		*uvs;
+	L3_COLORTYPE		farColor;
 	L3_Vec4			triangleNormal;
 	L3_Mat4 		matWorld;
 	L3_Mat4 		matWorldToObject;
@@ -608,6 +613,10 @@ typedef struct
 		L3_Vec4			all[6];
 	} trianglePoints_screen;
 	L3_Vec4			trianglePoints_world[3];
+	#ifdef CONFIG_L3_LIGHTS
+	L3_Pixel_Light		lights[L3_MAX_LIGHTS];
+	#endif
+	L3_Index		light_cnt;
 } L3_TriangleInfo;
 
 typedef struct
@@ -787,6 +796,13 @@ static inline L3_Unit L3_distanceManhattan(L3_Vec4 a, L3_Vec4 b)
 		L3_abs(a.x - b.x) +
 		L3_abs(a.y - b.y) +
 		L3_abs(a.z - b.z);
+}
+
+static inline L3_Unit L3_distanceManhattanScaled(L3_Vec4 a, L3_Vec4 b, L3_Vec4 scale)
+{
+	return L3_abs(((a.x - b.x) * scale.x) / L3_F) +
+	       L3_abs(((a.y - b.y) * scale.y) / L3_F) +
+	       L3_abs(((a.z - b.z) * scale.z) / L3_F);
 }
 
 /** Returns a value interpolated between the three triangle vertices based on

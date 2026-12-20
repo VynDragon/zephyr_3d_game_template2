@@ -44,15 +44,14 @@ L3_RENDER_BUFFER L3_ZBUFTYPE L3_zBuffer[L3_MAX_PIXELS];
 
 #if L3_Z_BUFFER == 1
 	#define L3_Z_BUFFER_CMP < /* For normal z-buffer we leave out equality test to not waste
-										time by drawing over already drawn pixls. */
+				   time by drawing over already drawn pixls. */
 	#define L3_MAX_DEPTH 2147483647
 	#define L3_MIN_DEPTH 0
 	#define L3_zBufferFormat(depth) (depth)
 #elif L3_Z_BUFFER == 2
 	#define L3_Z_BUFFER_CMP <= /* For reduced z-buffer we need equality test, because
-										otherwise pixels at the maximum depth (255) would never be
-										drawn over the background (which also has the depth of
-										255). */
+				    otherwise pixels at the maximum depth (255) would never be
+				    drawn over the background (which also has the depth of 255). */
 	#define L3_MAX_DEPTH 255
 	#define L3_MIN_DEPTH 0
 	#define L3_zBufferFormat(depth)\
@@ -1321,7 +1320,7 @@ L3_Unit L3_sin(L3_Unit x)
 	return sin(x * 2 * M_PI / L3_F) * L3_F;
 #elif L3_SIN_METHOD == 3
 	x = x * (L3_SIN_TABLE_LENGTH / L3_F);
-	return x >= 0 ? L3_sinTable[x % L3_SIN_TABLE_LENGTH] : L3_sinTable[L3_SIN_TABLE_LENGTH - abs(x) % L3_SIN_TABLE_LENGTH];
+	return L3_sinTable[((x % L3_SIN_TABLE_LENGTH) + L3_SIN_TABLE_LENGTH) % L3_SIN_TABLE_LENGTH];
 #endif
 }
 
@@ -2477,6 +2476,22 @@ void L3_makeCameraMatrix(L3_Transform3D cameraTransform, L3_Mat4 m)
 	L3_mat4Xmat4(m,s);
 }
 
+/* World-space direction to object space: inverse rotation, then inverse scale. */
+static void L3_dirWorldToObject(L3_Vec4 *dir, const L3_Transform3D *t)
+{
+	L3_Mat4 r;
+
+	L3_makeRotationMatrixZXY(t->rotation.x, t->rotation.y, t->rotation.z, r);
+	L3_mat4Transpose(r); /* translation row stays zero */
+	L3_vec3Xmat4(dir, r);
+
+	dir->x = (dir->x * L3_F) / L3_nonZero(t->scale.x);
+	dir->y = (dir->y * L3_F) / L3_nonZero(t->scale.y);
+	dir->z = (dir->z * L3_F) / L3_nonZero(t->scale.z);
+
+	L3_vec3Normalize(dir);
+}
+
 /** Checks if given triangle (in Screen Space) is at least partially visible,
 	i.e. returns false if the triangle is either completely outside the frustum
 	(left, right, top, bottom, near) or is invisible due to backface culling. */
@@ -2786,15 +2801,13 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 		L3_mat4Xmat4(matFinal, matCamera);
 
 		/* Compute single-vector direction in object space */
-		if(triangleInfos.object->config.visible & (L3_VISIBLE_NORMALLIGHT | L3_VISIBLE_LIGHTED)) {
+		if (triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED) {
 			L3_makeInvertWorldMatrix(triangleInfos.object->transform, triangleInfos.matWorldToObject);
 			memcpy(triangleInfos.matWorld, matWorld, sizeof(L3_Mat4));
-
+		}
+		if(triangleInfos.object->config.visible & L3_VISIBLE_NORMALLIGHT) {
 			transformed_normal_light = normallight_vector;
-
-			L3_vec3Xmat4(&transformed_normal_light, triangleInfos.matWorldToObject);
-
-			L3_vec3NormalizeFast(&transformed_normal_light);
+			L3_dirWorldToObject(&transformed_normal_light, &triangleInfos.object->transform);
 		}
 
 		L3_Index triangleCount = triangleInfos.object->model->triangleCount;
@@ -2844,35 +2857,47 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 					triangleInfos.triangleMiddle_object.w = L3_F;
 
 					for (L3_Index lightIndex = 0; lightIndex < engine_lightCount; lightIndex++) {
-						triangleInfos.lights[triangleInfos.light_cnt].light = engine_global_lights[lightIndex];
-						L3_Unit size = triangleInfos.lights[triangleInfos.light_cnt].light->transform.scale.y * 1.5;
+						L3_Pixel_Light *light = &triangleInfos.lights[triangleInfos.light_cnt];
+						const L3_Vec4 scale = triangleInfos.object->transform.scale;
+						const L3_Unit size = (engine_global_lights[lightIndex]->transform.scale.y * 3) / 2;
 						uint8_t good = 3;
+
+						light->light = engine_global_lights[lightIndex];
+
+						L3_Vec4 light_pos = light->light->transform.translation;
+
+						L3_vec3Xmat4(&light_pos, triangleInfos.matWorldToObject);
+
 						/* For triangle middle only */
 						if (triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED_TRIANGLE) {
-							triangleInfos.lights[triangleInfos.light_cnt].pos[0] = engine_global_lights[lightIndex]->transform.translation;
-							L3_vec3Xmat4(&triangleInfos.lights[triangleInfos.light_cnt].pos[0], triangleInfos.matWorldToObject);
-							if (L3_distanceManhattan(triangleInfos.lights[triangleInfos.light_cnt].pos[0], triangleInfos.triangleMiddle_object) > size) {
+							light->pos[0] = light_pos;
+							light->dist[0] = L3_distanceManhattanScaled(light_pos, triangleInfos.triangleMiddle_object, scale);
+							if (light->dist[0] > size) {
 								continue;
 							}
-							triangleInfos.lights[triangleInfos.light_cnt].dir[0].x = triangleInfos.lights[triangleInfos.light_cnt].pos[0].x - triangleInfos.triangleMiddle_object.x;
-							triangleInfos.lights[triangleInfos.light_cnt].dir[0].y = triangleInfos.lights[triangleInfos.light_cnt].pos[0].y - triangleInfos.triangleMiddle_object.y;
-							triangleInfos.lights[triangleInfos.light_cnt].dir[0].z = triangleInfos.lights[triangleInfos.light_cnt].pos[0].z - triangleInfos.triangleMiddle_object.z;
-							L3_vec3NormalizeFast(&triangleInfos.lights[triangleInfos.light_cnt].dir[0]);
-							triangleInfos.lights[triangleInfos.light_cnt].dot[0] = L3_vec3Dot(triangleInfos.triangleNormal, triangleInfos.lights[triangleInfos.light_cnt].dir[0]);
+
+							light->dir[0].x = light_pos.x - triangleInfos.triangleMiddle_object.x;
+							light->dir[0].y = light_pos.y - triangleInfos.triangleMiddle_object.y;
+							light->dir[0].z = light_pos.z - triangleInfos.triangleMiddle_object.z;
+							L3_vec3NormalizeFast(&light->dir[0]);
+							light->dot[0] = L3_vec3Dot(triangleInfos.triangleNormal, light->dir[0]);
 						}
 						/* For all 3 corners */
 						if (triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED_PIXEL) {
-							for (uint8_t i = 1; i < 4 && good; i++) {
-								triangleInfos.lights[triangleInfos.light_cnt].pos[i] = engine_global_lights[lightIndex]->transform.translation;
-								L3_vec3Xmat4(&triangleInfos.lights[triangleInfos.light_cnt].pos[i], triangleInfos.matWorldToObject);
-								if (L3_distanceManhattan(triangleInfos.lights[triangleInfos.light_cnt].pos[i], triangleInfos.trianglePoints_object[i - 1]) > size) {
+							for (uint8_t i = 1; i < 4; i++) {
+								const L3_Vec4 corner = triangleInfos.trianglePoints_object[i - 1];
+								light->pos[i] = light_pos;
+								light->dist[i] = L3_distanceManhattanScaled(light_pos, corner, scale);
+
+								if (light->dist[i] > size) {
 									good--;
 								}
-								triangleInfos.lights[triangleInfos.light_cnt].dir[i].x = triangleInfos.lights[triangleInfos.light_cnt].pos[i].x - triangleInfos.trianglePoints_object[i - 1].x;
-								triangleInfos.lights[triangleInfos.light_cnt].dir[i].y = triangleInfos.lights[triangleInfos.light_cnt].pos[i].y - triangleInfos.trianglePoints_object[i - 1].y;
-								triangleInfos.lights[triangleInfos.light_cnt].dir[i].z = triangleInfos.lights[triangleInfos.light_cnt].pos[i].z - triangleInfos.trianglePoints_object[i - 1].z;
-								L3_vec3NormalizeFast(&triangleInfos.lights[triangleInfos.light_cnt].dir[i]);
-								triangleInfos.lights[triangleInfos.light_cnt].dot[i] = L3_vec3Dot(triangleInfos.triangleNormal, triangleInfos.lights[triangleInfos.light_cnt].dir[i]);
+
+								light->dir[i].x = light_pos.x - corner.x;
+								light->dir[i].y = light_pos.y - corner.y;
+								light->dir[i].z = light_pos.z - corner.z;
+								L3_vec3NormalizeFast(&light->dir[i]);
+								light->dot[i] = L3_vec3Dot(triangleInfos.triangleNormal, light->dir[i]);
 							}
 						}
 						if (good > 0) {
@@ -2935,19 +2960,21 @@ inline void zephyr_putpixel(L3_PixelInfo *p)
 	}
 
 	if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_MODEL_TEXTURED) {
-		L3_Index tex_index = p->triangle->object->model->triangleTextureIndex[p->triangle->triangleIndex];
+		const L3_Model3D *model = p->triangle->object->model;
+		const L3_Index tex_index = model->triangleTextureIndex[p->triangle->triangleIndex];
+		const L3_Texture *tex = model->triangleTextures[tex_index];
 
-		if (p->triangle->object->model->triangleTextures[tex_index] != 0) {
-			L3_Unit uv[2];
-
-			const L3_Unit *uvs = &(p->triangle->object->model->triangleUVs[p->triangle->triangleIndex * 6]);
-
+		if (tex != NULL) {
 			if (far) {
-				color = p->triangle->object->model->triangleTextures[tex_index]->data[(uvs[0] >> 0) + (uvs[1] >> 0) * p->triangle->object->model->triangleTextures[tex_index]->width];
+				color = p->triangle->farColor;
 			} else {
-				uv[0] = (abs(L3_interpolateBarycentric(uvs[0], uvs[2], uvs[4], p->barycentric)) / 1) % p->triangle->object->model->triangleTextures[tex_index]->width;
-				uv[1] = (abs(L3_interpolateBarycentric(uvs[1], uvs[3], uvs[5], p->barycentric)) / 1) % p->triangle->object->model->triangleTextures[tex_index]->height;
-				color = p->triangle->object->model->triangleTextures[tex_index]->data[(uv[0] >> 0) + (uv[1] >> 0) * p->triangle->object->model->triangleTextures[tex_index]->width];
+				const L3_Unit *uvs = p->triangle->uvs;
+				const L3_Unit u = abs(L3_interpolateBarycentric(uvs[0], uvs[2], uvs[4],
+										p->barycentric)) % tex->width;
+				const L3_Unit v = abs(L3_interpolateBarycentric(uvs[1], uvs[3], uvs[5],
+										p->barycentric)) % tex->height;
+
+				color = tex->data[u + v * tex->width];
 			}
 		}
 	}
@@ -3070,7 +3097,35 @@ int zephyr_drawtriangle_screen(L3_TriangleInfo *triangleInfos, L3_Vec4 normalLig
 #undef point1
 #undef point2
 
+	triangleInfos->texture = NULL;
+	if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_MODEL_TEXTURED) {
+		const L3_Model3D *model = triangleInfos->object->model;
+		const L3_Texture *tex = model->triangleTextures[
+			model->triangleTextureIndex[triangleInfos->triangleIndex]];
+
+		triangleInfos->texture = tex;
+		if (tex != NULL) {
+			const L3_Unit *uvs = &model->triangleUVs[triangleInfos->triangleIndex * 6];
+			const L3_Vec4 *pts = triangleInfos->trianglePoints_screen.all;
+			const uint8_t cnt = (_L3_projectedTriangleState == 2) ? 6 : 3;
+			bool has_far = false;
+
+			for (uint8_t k = 0; k < cnt; k++) {
+				has_far |= pts[k].z > L3_FAR_DEPTH;
+			}
+
+			triangleInfos->uvs = uvs;
+			if (has_far) {
+				/* Far pixels are flat: one wrapped lookup per triangle */
+				triangleInfos->farColor = tex->data[abs(uvs[0]) % tex->width +
+					(abs(uvs[1]) % tex->height) * tex->width];
+			}
+		}
+	}
+
 	#ifdef CONFIG_L3_LIGHTS
+	has_light = false;
+
 	if ((triangleInfos->object->config.visible & L3_VISIBLE_LIGHTED) && triangleInfos->light_cnt > 0) {
 		L3_Unit lastpower[4] = {-0x3FFFFFFF, -0x3FFFFFFF, -0x3FFFFFFF, -0x3FFFFFFF};
 		L3_Unit d;
@@ -3086,12 +3141,8 @@ int zephyr_drawtriangle_screen(L3_TriangleInfo *triangleInfos, L3_Vec4 normalLig
 				l = 4;
 			}
 			for (; j < l; j++) {
-				if (triangleInfos->object->config.visible & L3_VISIBLE_LIGHTED_TRIANGLE && j == 0) {
-					d = L3_distanceManhattan(triangleInfos->lights[i].pos[j], triangleInfos->triangleMiddle_object);
-				} else {
-					d = L3_distanceManhattan(triangleInfos->lights[i].pos[j], triangleInfos->trianglePoints_object[j-1]);
-				}
-				d = d*(d/(falloff / L3_F));
+				d = triangleInfos->lights[i].dist[j];
+				d = d * (d / L3_nonZero(falloff / L3_F));
 				L3_Unit x = max(1, (L3_F - d / size));
 				L3_Unit y = triangleInfos->lights[i].dot[j];
 				if (y > 0 && x > y) {
