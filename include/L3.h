@@ -266,6 +266,13 @@ typedef
 #define L3_MAX_PIXELS L3_RESOLUTION_X * L3_RESOLUTION_Y
 #endif
 
+/* How far past the screen edge (pixels) and how much bigger (units) a box has to be
+ * to count as out of view. This covers the rounding of the fixed point transform and
+ * projection, so that only objects that would not have drawn a pixel are skipped.
+ */
+#define L3_BOUNDS_MARGIN_PIXELS	4
+#define L3_BOUNDS_MARGIN_UNITS	8
+
 /** Vector that consists of four scalars and can represent homogenous
 	coordinates, but is generally also used as Vec3 and Vec2 for various
 	purposes. */
@@ -517,6 +524,27 @@ typedef struct
 	const L3_Unit height;
 } L3_Texture;
 
+/** Three scalars that can be used by name or, to loop over the axes, by index. */
+typedef union
+{
+	L3_Unit v[3];
+	struct
+	{
+		L3_Unit x;
+		L3_Unit y;
+		L3_Unit z;
+	};
+} L3_Vec3;
+
+/** Object-space axis-aligned bounding box of a model: its center and, for each
+	axis, half of its size rounded up. The box goes from center - half to
+	center + half. */
+typedef struct
+{
+	L3_Vec3 center;
+	L3_Vec3 half;
+} L3_Bounds;
+
 typedef struct
 {
 	const L3_Unit *vertices;
@@ -527,6 +555,10 @@ typedef struct
 	const L3_Index *triangleTextureIndex;
 	const L3_Texture **triangleTextures;
 	const L3_Unit *triangleNormals;
+	const L3_Bounds *bounds; /**<	Optional bounding box of the vertices, as
+					L3_computeModelBounds gives it. Meant to be
+					generated with the model; if NULL, see
+					L3_getModelBounds. */
 } L3_Model3D;
 
 typedef struct
@@ -750,6 +782,31 @@ void L3_getIndexedTriangleValues(
 	L3_Vec4 *v0,
 	L3_Vec4 *v1,
 	L3_Vec4 *v2);
+
+/** Computes the bounding box of the vertices of a model. This goes through all
+	of them, so it is not something to do every frame: see L3_getModelBounds. */
+void L3_computeModelBounds(const L3_Model3D *model, L3_Bounds *bounds);
+
+/** Returns the bounding box of a model: the one the model provides if any,
+	otherwise one that is computed the first time and then kept
+	(CONFIG_L3_BOUNDS_CACHE_SIZE). NULL if the model provides none and nothing
+	is kept. The kept box is not updated if the vertices change afterwards. */
+const L3_Bounds *L3_getModelBounds(const L3_Model3D *model);
+
+/** Computes again the kept bounding box of a model, to be called after its
+	vertices have been changed (typically from the process function of the
+	object). Does nothing for a model that provides its own box: that one is
+	the caller's to update, with L3_computeModelBounds. Must not run at the
+	same time as L3_getModelBounds. */
+void L3_updateModelBounds(const L3_Model3D *model);
+
+/** Returns true if a bounding box is completely out of view: in front of the
+	near plane or past one of the four screen edges, with a small margin for
+	rounding so that nothing that would have drawn a pixel is reported out.
+	The matrix is the one taking the box to camera space (world matrix of the
+	object multiplied by the camera matrix). Returns false if bounds is NULL
+	or if the projection is orthographic (focal length 0). */
+bool L3_boundsOutOfView(const L3_Bounds *bounds, L3_Mat4 matrix, L3_Unit focalLength);
 
 /** Computes a normalized normal for every vertex of given model (this is
 	relatively slow and SHOUDN'T be done each frame). The dst array must have a

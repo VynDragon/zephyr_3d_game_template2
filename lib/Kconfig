@@ -76,4 +76,30 @@ config L3_VERTEX_CACHE_LOCATION
 	string "Relocate L3 vertex cache to string region if defined"
 	default "BAD_REGION"
 
+config L3_BOUNDS_CACHE_SIZE
+	int "Size of the run-time model bounding box cache"
+	default 256
+	help
+	  A model can provide its bounding box (the bounds member of L3_Model3D,
+	  normally generated with the model). For the models that do not,
+	  L3_getModelBounds computes it the first time and keeps it in a cache of
+	  this many entries. Must be a power of two, 28 bytes of RAM per entry.
+	  With 0 nothing is computed at run time and only the models that provide
+	  a box have one. L3 does not use the boxes itself: they are for whoever
+	  builds the object list, see L3_boundsOutOfView.
+
+	  Caveats:
+	  - A kept box is not updated by itself: after changing the vertices of a
+	  model without a provided box, call L3_updateModelBounds.
+
+config L3_BOUNDS_CACHE_RELOCATION
+	bool "Place the bounds cache in a specific memory region"
+	default n
+	help
+	  Relocate the bounds cache.
+
+config L3_BOUNDS_CACHE_LOCATION
+	string "Relocate L3 bounds cache to string region if defined"
+	default "BAD_REGION"
+
 endif

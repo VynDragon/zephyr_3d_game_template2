@@ -93,10 +93,34 @@ typedef struct {
 
 #if CONFIG_L3_VERTEX_CACHE_RELOCATION
 static L3_CachedVertex L3_vertexCache[CONFIG_L3_VERTEX_CACHE_SIZE] \
-    Z_GENERIC_SECTION(CONFIG_L3_VERTEX_CACHE_LOCATION);
+	Z_GENERIC_SECTION(CONFIG_L3_VERTEX_CACHE_LOCATION);
 #else
 static L3_CachedVertex L3_vertexCache[CONFIG_L3_VERTEX_CACHE_SIZE];
 #endif
+#endif
+
+#if CONFIG_L3_BOUNDS_CACHE_SIZE > 0
+/* Bounding boxes computed at run time and kept, for the models that do not provide one
+ * This is a hashlist implementation where the model address is hashed to an index.
+ */
+typedef struct {
+	const L3_Model3D	*model;
+	L3_Bounds		bounds;
+} L3_BoundsCacheEntry;
+
+BUILD_ASSERT((CONFIG_L3_BOUNDS_CACHE_SIZE & (CONFIG_L3_BOUNDS_CACHE_SIZE - 1)) == 0,
+	     "CONFIG_L3_BOUNDS_CACHE_SIZE must be a power of two");
+
+#if CONFIG_L3_BOUNDS_CACHE_RELOCATION
+static L3_BoundsCacheEntry L3_boundsCache[CONFIG_L3_BOUNDS_CACHE_SIZE] \
+	Z_GENERIC_SECTION(CONFIG_L3_BOUNDS_CACHE_LOCATION);
+#else
+static L3_BoundsCacheEntry L3_boundsCache[CONFIG_L3_BOUNDS_CACHE_SIZE];
+#endif
+
+#define L3_BOUNDS_PROBES	8
+#define L3_BOUNDS_HASH(model)	((((uintptr_t)(model) >> 2U) ^ ((uintptr_t)(model) >> 9U)) & (CONFIG_L3_BOUNDS_CACHE_SIZE - 1U))
+
 #endif
 
 L3_Unit			engine_light_distance_min = 0.25 * L3_F;
@@ -2735,6 +2759,144 @@ void _L3_projectTriangle(
 	_L3_mapProjectedVertexToScreen(&transformed[0],focalLength);
 	_L3_mapProjectedVertexToScreen(&transformed[1],focalLength);
 	_L3_mapProjectedVertexToScreen(&transformed[2],focalLength);
+}
+
+void L3_computeModelBounds(const L3_Model3D *model, L3_Bounds *bounds)
+{
+	const L3_Unit *v = model->vertices;
+	L3_Unit lo[3] = {0, 0, 0};
+	L3_Unit hi[3] = {0, 0, 0};
+
+	for (L3_Index i = 0; i < model->vertexCount; i++)
+	{
+		for (uint8_t k = 0; k < 3U; k++)
+		{
+			if (i == 0 || v[k] < lo[k])
+			{
+				lo[k] = v[k];
+			}
+			if (i == 0 || v[k] > hi[k])
+			{
+				hi[k] = v[k];
+			}
+		}
+		v += 3;
+	}
+
+	for (uint8_t k = 0; k < 3; k++)
+	{
+		bounds->center.v[k] = lo[k] + (hi[k] - lo[k]) / 2;
+		bounds->half.v[k] = (hi[k] - lo[k]) / 2 + 1;
+	}
+}
+
+#if CONFIG_L3_BOUNDS_CACHE_SIZE > 0
+
+static const L3_Bounds *_L3_cachedModelBounds(const L3_Model3D *model)
+{
+	const uint32_t home = L3_BOUNDS_HASH(model);
+	L3_BoundsCacheEntry *b = &L3_boundsCache[home];
+
+	for (uint32_t i = 0; i < L3_BOUNDS_PROBES; i++)
+	{
+		L3_BoundsCacheEntry *e = &L3_boundsCache[(home + i) & (CONFIG_L3_BOUNDS_CACHE_SIZE - 1)];
+
+		if (e->model == model)
+		{
+			return &e->bounds;
+		}
+		if (e->model == NULL)
+		{
+			b = e;
+			break;
+		}
+	}
+
+	/* Not known yet (or no room: the home entry is replaced), one pass over the vertices */
+	b->model = model;
+	L3_computeModelBounds(model, &b->bounds);
+
+	return &b->bounds;
+}
+#endif
+
+void L3_updateModelBounds(const L3_Model3D *model)
+{
+#if CONFIG_L3_BOUNDS_CACHE_SIZE > 0
+	const uint32_t home = L3_BOUNDS_HASH(model);
+
+	for (uint32_t i = 0; i < L3_BOUNDS_PROBES; i++)
+	{
+		L3_BoundsCacheEntry *e = &L3_boundsCache[(home + i) & (CONFIG_L3_BOUNDS_CACHE_SIZE - 1)];
+
+		if (e->model == model)
+		{
+			L3_computeModelBounds(model, &e->bounds);
+			return;
+		}
+	}
+
+	/* Not kept (yet): it will be computed from the current vertices when asked for */
+#else
+	L3_UNUSED(model);
+#endif
+}
+
+const L3_Bounds *L3_getModelBounds(const L3_Model3D *model)
+{
+	if (model->bounds != NULL)
+	{
+		return model->bounds;
+	}
+
+#if CONFIG_L3_BOUNDS_CACHE_SIZE > 0
+	return _L3_cachedModelBounds(model);
+#else
+	return NULL;
+#endif
+}
+
+/* The box, once transformed by the model-view matrix, is tested against the near plane
+ * and the four screen edges. Every triangle of an object whose box is completely on the
+ * outer side of one of them ends up culled by L3_triangleIsVisible, so the object can
+ * be skipped as a whole.
+ */
+L3_PERFORMANCE_FUNCTION
+bool L3_boundsOutOfView(const L3_Bounds *b, L3_Mat4 matrix, L3_Unit focalLength)
+{
+	const int64_t a = (int64_t)focalLength * L3_HALF_RESOLUTION_X;
+	const int64_t bx = (int64_t)(L3_HALF_RESOLUTION_X + L3_BOUNDS_MARGIN_PIXELS) * L3_F;
+	const int64_t by = (int64_t)(L3_HALF_RESOLUTION_Y + L3_BOUNDS_MARGIN_PIXELS) * L3_F;
+	int64_t ext[3];
+	int64_t zmax;
+	L3_Vec4 center;
+
+	/* No box, or orthographic projection, which is not handled */
+	if (b == NULL || focalLength <= 0)
+	{
+		return false;
+	}
+
+	L3_vec4Set(&center, b->center.v[0], b->center.v[1], b->center.v[2], L3_F);
+	L3_vec3Xmat4(&center, matrix);
+
+	/* Half size of the axis-aligned box around the transformed box */
+	for (uint8_t k = 0; k < 3U; k++)
+	{
+		ext[k] = ((int64_t)L3_abs(matrix[k][0]) * b->half.v[0] +
+			  (int64_t)L3_abs(matrix[k][1]) * b->half.v[1] +
+			  (int64_t)L3_abs(matrix[k][2]) * b->half.v[2]) / L3_F +
+			 L3_BOUNDS_MARGIN_UNITS;
+	}
+
+	zmax = center.z + ext[2];
+
+	/* In front of the near plane, right, left, above, below */
+	return zmax < L3_NEAR ||
+	       a * (center.x - ext[0]) - bx * zmax > 0 ||
+	       a * (center.x + ext[0]) + bx * zmax < 0 ||
+	       a * (center.y - ext[1]) - by * zmax > 0 ||
+	       a * (center.y + ext[1]) + by * zmax < 0;
 }
 
 #if CONFIG_L3_VERTEX_CACHE_SIZE > 0
