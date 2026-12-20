@@ -16,6 +16,21 @@ Z_MUL = 1.0
 if DO_FLIP_Z:
 	Z_MUL = -1.0
 
+def write_bounds(file_out, vertices_name, vertices, scale):
+	"""Bounding box of the model, same values as L3_computeModelBounds gives"""
+	if len(vertices) == 0:
+		lo = [0, 0, 0]
+		hi = [0, 0, 0]
+	else:
+		lo = [min(int(v[k] * scale) for v in vertices) for k in range(3)]
+		hi = [max(int(v[k] * scale) for v in vertices) for k in range(3)]
+	center = [lo[k] + (hi[k] - lo[k]) // 2 for k in range(3)]
+	half = [(hi[k] - lo[k]) // 2 + 1 for k in range(3)]
+	file_out.write("static const L3_Bounds " + vertices_name + "_bounds = {\n")
+	file_out.write(".center = {.x = " + str(center[0]) + ", .y = " + str(center[1]) + ", .z = " + str(center[2]) + "},\n")
+	file_out.write(".half = {.x = " + str(half[0]) + ", .y = " + str(half[1]) + ", .z = " + str(half[2]) + "},\n")
+	file_out.write("};\n")
+
 class FACE:
 	def __init__(self, vertice_indexes: tuple, uv: tuple, normals: tuple, material_index: int):
 		self.vertice_indexes = vertice_indexes
@@ -97,6 +112,7 @@ def generate_model_header_textured(name, model_path, textures, out_path):
 		z = Z_MUL * int(vertex[2] * MODEL_SCALE)
 		file_out.write(str(x) + "," + str(y) + "," + str(z) + ",\n")
 	file_out.write("};\n")
+	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
 
 	file_out.write("static const L3_Index " +  data_index_name + "[] = {\n")
 	for face in obj.faces:
@@ -146,6 +162,7 @@ def generate_model_header_textured(name, model_path, textures, out_path):
 
 	file_out.write("static const L3_Model3D " +  data_model_name + " = {\n")
 	file_out.write(".vertices = " + data_vertices_name + ",\n")
+	file_out.write(".bounds = &" + data_vertices_name + "_bounds,\n")
 	file_out.write(".triangleCount = " + str(len(mesh.faces)) + ",\n")
 	file_out.write(".vertexCount = " + str(len(object_in.vertices)) + ",\n")
 	file_out.write(".triangles = " + data_index_name + ",\n")
@@ -183,6 +200,7 @@ def generate_model_header_notex(name, model_path, out_path):
 		z = int(vertex[2] * MODEL_SCALE)
 		file_out.write(str(x) + "," + str(y) + "," + str(z) + ",\n")
 	file_out.write("};\n")
+	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
 
 	file_out.write("static const L3_Index " +  data_index_name + "[] = {\n")
 	for face in obj.faces:
@@ -204,6 +222,7 @@ def generate_model_header_notex(name, model_path, out_path):
 
 	file_out.write("static const L3_Model3D " +  data_model_name + " = {\n")
 	file_out.write(".vertices = " + data_vertices_name + ",\n")
+	file_out.write(".bounds = &" + data_vertices_name + "_bounds,\n")
 	file_out.write(".triangleCount = " + str(len(mesh.faces)) + ",\n")
 	file_out.write(".vertexCount = " + str(len(object_in.vertices)) + ",\n")
 	file_out.write(".triangles = " + data_index_name + ",\n")
