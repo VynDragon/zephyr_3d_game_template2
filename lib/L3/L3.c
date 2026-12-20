@@ -80,6 +80,20 @@ uint8_t _L3_projectedTriangleState = 0; // 0 = normal, 1 = cut, 2 = split
 L3_Vec4 _L3_triangleRemapBarycentrics[6];
 #endif
 
+#if L3_VERTEX_CACHE_SIZE
+/* A vertex of the object being drawn, after the model-view transform and projection.
+ * x and y are only valid if z >= L3_NEAR: the vertices in front of the near plane need
+ * the clipping done by _L3_projectTriangle, which starts again from the model data.
+ */
+typedef struct {
+	L3_Unit		z;
+	L3_ScreenCoord	x;
+	L3_ScreenCoord	y;
+} L3_CachedVertex;
+
+static L3_CachedVertex L3_vertexCache[L3_VERTEX_CACHE_SIZE];
+#endif
+
 L3_Unit			engine_light_distance_min = 0.25 * L3_F;
 L3_Unit			engine_light_angle_min = 0.25 * L3_F;
 
@@ -2718,6 +2732,43 @@ void _L3_projectTriangle(
 	_L3_mapProjectedVertexToScreen(&transformed[2],focalLength);
 }
 
+#if L3_VERTEX_CACHE_SIZE
+/* Transforms and projects all the vertices of a model once. This reads the vertex array
+ * front to back, where the per-triangle path jumps around in it through the indices.
+ */
+static
+L3_PERFORMANCE_FUNCTION
+inline
+void _L3_fillVertexCache(const L3_Model3D *model, L3_Mat4 matrix, L3_Unit focalLength)
+{
+	const L3_Index count = model->vertexCount;
+	const L3_Unit *src = model->vertices;
+	L3_CachedVertex *dst = L3_vertexCache;
+	L3_Vec4 v;
+
+	for (L3_Index i = 0U; i < count; i++)
+	{
+		v.x = src[0];
+		v.y = src[1];
+		v.z = src[2];
+		v.w = L3_F;
+
+		L3_vec3Xmat4(&v, matrix);
+
+		dst->z = v.z;
+		if (v.z >= L3_NEAR)
+		{
+			_L3_mapProjectedVertexToScreen(&v, focalLength);
+			dst->x = v.x;
+			dst->y = v.y;
+		}
+
+		src += 3U;
+		dst++;
+	}
+}
+#endif
+
 static
 L3_PERFORMANCE_FUNCTION
 inline
@@ -2770,6 +2821,10 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 	L3_TriangleInfo	triangleInfos;
 	L3_Vec4 transformed_normal_light;
 	int draw;
+#if L3_VERTEX_CACHE_SIZE
+	bool cached;
+	bool fromCache;
+#endif
 
 	L3_Index objectIndex;
 
@@ -2812,17 +2867,53 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 
 		L3_Index triangleCount = triangleInfos.object->model->triangleCount;
 
-		triangleInfos.triangleIndex = 0;
-
-		while (triangleInfos.triangleIndex < triangleCount)
+#if L3_VERTEX_CACHE_SIZE
+		cached = triangleInfos.object->model->vertexCount <= L3_VERTEX_CACHE_SIZE;
+		if (cached)
 		{
+			_L3_fillVertexCache(triangleInfos.object->model, matFinal, camera.focalLength);
+		}
+#endif
 
-			/* Get object-space triangle vertices */
-			triangleInfos.trianglePoints_object[0] = L3_getVertex(&triangleInfos, 0);
-			triangleInfos.trianglePoints_object[1] = L3_getVertex(&triangleInfos, 1);
-			triangleInfos.trianglePoints_object[2] = L3_getVertex(&triangleInfos, 2);
-			/* View + Projection applied to triangle vertices */
-			_L3_projectTriangle(triangleInfos.trianglePoints_object, triangleInfos.trianglePoints_screen.all, matFinal, camera.focalLength);
+		for (triangleInfos.triangleIndex = 0; triangleInfos.triangleIndex < triangleCount;
+		     triangleInfos.triangleIndex++)
+		{
+#if L3_VERTEX_CACHE_SIZE
+			fromCache = false;
+			if (cached)
+			{
+				const L3_Index *indices =
+					&triangleInfos.object->model->triangles[triangleInfos.triangleIndex * 3];
+				const L3_CachedVertex *v0 = &L3_vertexCache[indices[0]];
+				const L3_CachedVertex *v1 = &L3_vertexCache[indices[1]];
+				const L3_CachedVertex *v2 = &L3_vertexCache[indices[2]];
+				const uint8_t infront = (v0->z < L3_NEAR) + (v1->z < L3_NEAR) + (v2->z < L3_NEAR);
+
+				if (infront == 3)
+				{
+					/* Completely in front of the near plane: culled */
+					continue;
+				}
+				if (infront == 0)
+				{
+					/* Common case, no clipping: all there is to do is already cached */
+					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[0], v0->x, v0->y, v0->z, v0->z);
+					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[1], v1->x, v1->y, v1->z, v1->z);
+					L3_vec4Set(&triangleInfos.trianglePoints_screen.main[2], v2->x, v2->y, v2->z, v2->z);
+					_L3_projectedTriangleState = 0;
+					fromCache = true;
+				}
+			}
+			if (!fromCache)
+#endif
+			{
+				/* Get object-space triangle vertices */
+				triangleInfos.trianglePoints_object[0] = L3_getVertex(&triangleInfos, 0);
+				triangleInfos.trianglePoints_object[1] = L3_getVertex(&triangleInfos, 1);
+				triangleInfos.trianglePoints_object[2] = L3_getVertex(&triangleInfos, 2);
+				/* View + Projection applied to triangle vertices */
+				_L3_projectTriangle(triangleInfos.trianglePoints_object, triangleInfos.trianglePoints_screen.all, matFinal, camera.focalLength);
+			}
 
 			if (L3_triangleIsVisible(triangleInfos.trianglePoints_screen.main[0],triangleInfos.trianglePoints_screen.main[1],triangleInfos.trianglePoints_screen.main[2],
 				triangleInfos.object->config.backfaceCulling))
@@ -2850,6 +2941,15 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 				triangleInfos.light_cnt = 0;
 				/* Calculate light vectors dot product in object space, relative to triangle position */
 				if((triangleInfos.object->config.visible & L3_VISIBLE_LIGHTED) && triangleInfos.object->model->triangleNormals != 0) {
+#if L3_VERTEX_CACHE_SIZE
+					if (fromCache)
+					{
+						/* Not fetched yet */
+						triangleInfos.trianglePoints_object[0] = L3_getVertex(&triangleInfos, 0);
+						triangleInfos.trianglePoints_object[1] = L3_getVertex(&triangleInfos, 1);
+						triangleInfos.trianglePoints_object[2] = L3_getVertex(&triangleInfos, 2);
+					}
+#endif
 					/* Triangle middle vertex */
 					triangleInfos.triangleMiddle_object.x = (triangleInfos.trianglePoints_object[0].x + triangleInfos.trianglePoints_object[1].x + triangleInfos.trianglePoints_object[2].x) / 3;
 					triangleInfos.triangleMiddle_object.y = (triangleInfos.trianglePoints_object[0].y + triangleInfos.trianglePoints_object[1].y + triangleInfos.trianglePoints_object[2].y) / 3;
@@ -2929,8 +3029,6 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 					}
 				}
 			}
-
-			triangleInfos.triangleIndex++;
 		}
 	}
 	return drawnTriangles;
