@@ -37,6 +37,22 @@ config DEFAULT_UI
 	bool "Default UI elements"
 	default y
 
+config ENGINE_UI_REFRESH_RATIO
+	int "Rendered frames per UI refresh"
+	default 3
+	range 1 1000
+	help
+	  The UI labels are updated and LVGL draws the UI once every this many
+	  rendered frames. What it drew is kept and put over every frame, so that
+	  LVGL does not run for each of them. Costs one byte of RAM per pixel of
+	  the screen.
+	  With 1 the UI is updated and drawn straight to every frame, nothing is
+	  kept.
+
+	  Caveats:
+	  - Changes made to the UI by the application are only seen at the next
+	  refresh.
+
 config PATHING
 	bool "Pathing"
 	default n
