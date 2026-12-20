@@ -341,6 +341,67 @@ E_Particle *engine_create_particle(L3_Transform3D transform, Engine_Particle_pf 
 	return &(engine_particles[i]);
 }
 
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+/* Returns the bounding box of the model of an object, NULL if the object is not a
+ * model or if its model has none.
+ */
+static const L3_Bounds *engine_object_bounds(const Engine_Object *object)
+{
+	const L3_Object *visual = &object->visual;
+
+	if (object->visual_type != ENGINE_VISUAL_MODEL || visual->model == NULL ||
+	    (visual->config.visible & L3_VISIBLE_BILLBOARD)) {
+		return NULL;
+	}
+
+	return L3_getModelBounds(visual->model);
+}
+
+/* Returns how far behind the camera the origin of an object has to be for the object to
+ * be left out: with a bounding box, how far the model reaches from its origin, so that
+ * only objects completely behind the camera are left out, whatever their size and
+ * rotation. Without one, ENGINE_REAR_OBJECT_CUTOFF.
+ * The reach is an upper bound (sum of the three axes instead of the length). A part of
+ * it and of the distance to the camera is added to cover the rounding of the fixed
+ * point rotation, which grows with both.
+ */
+static L3_Unit engine_object_rear_cutoff(const Engine_Object *object, const L3_Bounds *bounds,
+					 L3_Unit distance)
+{
+	const L3_Vec4 *scale = &object->visual.transform.scale;
+	L3_Unit reach;
+
+	if (bounds == NULL) {
+		return ENGINE_REAR_OBJECT_CUTOFF;
+	}
+
+	reach = ((L3_abs(bounds->center.x) + bounds->half.x) * L3_abs(scale->x)) / L3_F +
+		((L3_abs(bounds->center.y) + bounds->half.y) * L3_abs(scale->y)) / L3_F +
+		((L3_abs(bounds->center.z) + bounds->half.z) * L3_abs(scale->z)) / L3_F;
+
+	return reach + reach / 32 + distance / 64 + L3_BOUNDS_MARGIN_UNITS;
+}
+
+/* Returns true if the model of an object is completely out of the view of the camera,
+ * going by its bounding box. Never the case without a bounding box.
+ */
+static bool engine_object_out_of_view(const Engine_Object *object, const L3_Bounds *bounds,
+				      L3_Mat4 matCamera)
+{
+	L3_Mat4 matFinal;
+
+	if (bounds == NULL) {
+		return false;
+	}
+
+	/* The same matrix L3_draw will use for this object */
+	L3_makeWorldMatrix(object->visual.transform, matFinal);
+	L3_mat4Xmat4(matFinal, matCamera);
+
+	return L3_boundsOutOfView(bounds, matFinal, engine_camera.focalLength);
+}
+#endif
+
 static void build_render_list(void)
 {
 	const L3_Object **render_o = engine_global_objects;
@@ -353,6 +414,13 @@ static void build_render_list(void)
 	L3_Mat4 transMat;
 	L3_Vec4 dir;
 	L3_Unit dot;
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+	const L3_Bounds *bounds;
+	L3_Unit distance;
+	L3_Mat4 matCamera;
+
+	L3_makeCameraMatrix(engine_camera.transform, matCamera);
+#endif
 
 	L3_makeRotationMatrixZXY(engine_camera.transform.rotation.x,
 				 engine_camera.transform.rotation.y,
@@ -373,12 +441,23 @@ static void build_render_list(void)
 		#endif
 		if (engine_objects[i].visual_type >= ENGINE_VISUAL_MODEL) {
 			if (o_cnt >= L3_MAX_OBJECTS) break;
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+			distance = L3_distanceManhattan(engine_objects[i].visual.transform.translation, engine_camera.transform.translation);
+			if (engine_objects[i].view_range <= distance) continue;
+#else
 			if (engine_objects[i].view_range <= L3_distanceManhattan(engine_objects[i].visual.transform.translation, engine_camera.transform.translation)) continue;
+#endif
 			dir.x = engine_objects[i].visual.transform.translation.x - engine_camera.transform.translation.x;
 			dir.y = engine_objects[i].visual.transform.translation.y - engine_camera.transform.translation.y;
 			dir.z = engine_objects[i].visual.transform.translation.z - engine_camera.transform.translation.z;
 			dot = L3_vec3Dot(forward, dir);
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+			bounds = engine_object_bounds(&engine_objects[i]);
+			if (dot < -engine_object_rear_cutoff(&engine_objects[i], bounds, distance)) continue;
+			if (engine_object_out_of_view(&engine_objects[i], bounds, matCamera)) continue;
+#else
 			if (dot < -ENGINE_REAR_OBJECT_CUTOFF) continue;
+#endif
 			*render_o = &(engine_objects[i].visual);
 			render_o++;
 			o_cnt++;
@@ -398,12 +477,23 @@ static void build_render_list(void)
 			#endif
 			if (static_engine_objects[i].visual_type >= ENGINE_VISUAL_MODEL) {
 				if (o_cnt >= L3_MAX_OBJECTS) break;
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+				distance = L3_distanceManhattan(static_engine_objects[i].visual.transform.translation, engine_camera.transform.translation);
+				if (static_engine_objects[i].view_range <= distance) continue;
+#else
 				if (static_engine_objects[i].view_range <= L3_distanceManhattan(static_engine_objects[i].visual.transform.translation, engine_camera.transform.translation)) continue;
+#endif
 				dir.x = static_engine_objects[i].visual.transform.translation.x - engine_camera.transform.translation.x;
 				dir.y = static_engine_objects[i].visual.transform.translation.y - engine_camera.transform.translation.y;
 				dir.z = static_engine_objects[i].visual.transform.translation.z - engine_camera.transform.translation.z;
 				dot = L3_vec3Dot(forward, dir);
+#ifdef CONFIG_ENGINE_OBJECT_CULLING
+				bounds = engine_object_bounds(&static_engine_objects[i]);
+				if (dot < -engine_object_rear_cutoff(&static_engine_objects[i], bounds, distance)) continue;
+				if (engine_object_out_of_view(&static_engine_objects[i], bounds, matCamera)) continue;
+#else
 				if (dot < -ENGINE_REAR_OBJECT_CUTOFF) continue;
+#endif
 				*render_o = &(static_engine_objects[i].visual);
 				render_o++;
 				o_cnt++;

@@ -41,6 +41,22 @@ config PATHING
 	bool "Pathing"
 	default n
 
+config ENGINE_OBJECT_CULLING
+	bool "Leave objects whose bounding box is out of view off the render list"
+	default y
+	help
+	  When the render list is built, models whose bounding box is completely
+	  out of the view of the camera are left out, so L3_draw never sees them.
+	  Models with no bounding box (see L3_BOUNDS_CACHE_SIZE) are always listed.
+	  For models with one, the box also replaces ENGINE_REAR_OBJECT_CUTOFF in
+	  the test that leaves out what is behind the camera: such a model is left
+	  out only if it is completely behind, whatever its size.
+
+	  Caveats:
+	  - The list is built once per process tick: anything that moves the camera
+	  or an object outside of the process thread is only taken into account at
+	  the next tick.
+
 endif
 
 if L3
