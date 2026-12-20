@@ -20,3 +20,8 @@ if (CONFIG_SOC_SERIES_RP2350)
 	zephyr_library_sources(rp2350.c)
 
 endif()
+
+if(CONFIG_ENGINE_DATA_RELOCATION)
+    zephyr_library_sources(data_relocation.c)
+    zephyr_linker_sources(ROM_SECTIONS engine_data.ld)
+endif()

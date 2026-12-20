@@ -57,6 +57,47 @@ config ENGINE_OBJECT_CULLING
 	  or an object outside of the process thread is only taken into account at
 	  the next tick.
 
+config ENGINE_DATA_RELOCATION
+	bool "Run the read-only data of chosen files from a specific memory region"
+	default n
+	depends on XIP
+	help
+	  The read-only data (.rodata) of the files of ENGINE_DATA_RELOCATION_FILES,
+	  typically the ones holding the models and textures, is linked to run from
+	  ENGINE_DATA_RELOCATION_REGION while being stored in the ROM image. It is not
+	  copied at early boot, so that the region can be one that only works once its
+	  driver has run: it is copied at
+	  ENGINE_DATA_RELOCATION_INIT_PRIORITY.
+
+	  Caveats:
+	  - All of the read-only data of these files is concerned, string literals
+	  and switch tables included: none of their code that uses any can run
+	  before the copy.
+	  - The data lives in writable memory: nothing protects it from stray writes.
+
+config ENGINE_DATA_RELOCATION_REGION
+	string "Relocate the read-only data to string region"
+	default "BAD_REGION"
+	depends on ENGINE_DATA_RELOCATION
+
+config ENGINE_DATA_RELOCATION_FILES
+	string "Object files whose read-only data is relocated"
+	default "*main.c.obj"
+	depends on ENGINE_DATA_RELOCATION
+	help
+	  Linker file name pattern, matched against the object files of the build.
+
+config ENGINE_DATA_RELOCATION_INIT_PRIORITY
+	int "Init priority of the copy of the relocated data"
+	default 1
+	depends on ENGINE_DATA_RELOCATION
+	help
+	  The copy is done at POST_KERNEL level, so before main and the threads
+	  defined at build time are started. This priority must come after the
+	  one of whatever makes the region usable (MEMC_INIT_PRIORITY for a
+	  memory controller) and should come before the drivers that can call
+	  into the relocated files, input drivers for example.
+
 endif
 
 if L3
