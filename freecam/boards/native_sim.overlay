@@ -4,7 +4,7 @@
 	compatible = "zephyr,sdl-dc";
 	height = <512>;
 	width = <1024>;
-	pixel-format = <PANEL_PIXEL_FORMAT_L_8>;
+	pixel-format = "grey";
 };
 
 / {

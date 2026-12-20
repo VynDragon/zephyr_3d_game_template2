@@ -23,8 +23,7 @@
 
 		display: ssd1327@0 {
 			compatible = "solomon,ssd1327";
-/* 21 MHz because at 640MHz PLL is a bit unstable and causes desync when clock domain crosses from XCLK domain (SPI  <= 20MHz) and PLL domain (SPI > 20MHz using PLL divider) */
-			mipi-max-frequency = <21000000>;
+			mipi-max-frequency = <20000000>;
 			reg = <0>;
 			width = <128>;
 			height = <64>;
@@ -39,25 +38,6 @@
 			mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
 			grayscale-table = [04 06 08 0A 0C 0D 10 12 14 16 18 1C 20 24 3C];
 		};
-
-		// display: ssd1325@0 {
-		// 	compatible = "solomon,ssd1325";
-		// 	mipi-max-frequency = <20000000>;
-		// 	reg = <0>;
-		// 	width = <128>;
-		// 	height = <64>;
-		// 	prechargep = <0x0>;
-		// 	precharge-voltage = <0x10>;
-		// 	remap-value = <0x50>;
-		// 	oscillator-freq = <0x91>;
-		// 	display-offset = <0x4c>;
-		// 	start-line = <0>;
-		// 	multiplex-ratio = <0x3f>;
-		// 	phase-length = <0x22>;
-		// 	vcomh-voltage = <0x2>;
-		// 	mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
-		// 	grayscale-table = [ 02 02 02 02 02 02 02 02 03 04 05 06 07 07 07 ];
-		// };
 	};
 };
 
@@ -150,32 +130,4 @@
 			col-size = <4>;
 		};
 	};
-};
-
-&clk_aupll {
-	/* Increased PLL top output frequency to 640MHz */
-	top-frequency = <DT_FREQ_M(640)>;
-};
-
-// &reg_soc {
-// 	/* SoC LDO at 1.25v to handle 640MHz FCLK*/
-// 	regulator-init-microvolt = <1350000>;
-// };
-//
-// &flash0 {
-// 	/delete-property/ rx-clock-invert;
-// };
-//
-// &clk_flash {
-// 	clocks = <&clk_bclk>;
-// 	read-delay = <1>;
-// 	divider = <1>;
-// };
-//
-// &clk_bclk {
-// 	divider = <7>;
-// };
-
-&clk_wifipll {
-	top-frequency = <BL61X_WIFIPLL_TOP_FREQ>;
 };

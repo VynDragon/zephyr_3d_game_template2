@@ -86,9 +86,9 @@ int init_engine_UI(void)
 	lv_obj_set_style_text_color(lv_screen_active(), lv_color_hex(0xffffff), LV_PART_MAIN);
 	lv_obj_set_style_text_font(lv_screen_active(), &four_pixel_font, LV_PART_MAIN);
 
-#ifdef CONFIG_DEFAULT_UI
 	engine_UI_set_area(0,0, CONFIG_RESOLUTION_X, CONFIG_RESOLUTION_Y);
 
+#ifdef CONFIG_DEFAULT_UI
 	engine_trianglecount = lv_label_create(lv_screen_active());
 	lv_label_set_text_fmt(engine_trianglecount, "Tris: %d", engine_drawnTriangles);
 	lv_obj_align(engine_trianglecount, LV_ALIGN_TOP_LEFT, 0, L3_RESOLUTION_Y - 4);
@@ -100,7 +100,6 @@ int init_engine_UI(void)
 	render_FPS = lv_label_create(lv_screen_active());
 	lv_label_set_text_fmt(render_FPS, "RFPS: %d", 0);
 	lv_obj_align(render_FPS, LV_ALIGN_TOP_LEFT, 76, L3_RESOLUTION_Y - 4);
-
 #endif
 
 	engine_FPS_last_time = timing_counter_get();

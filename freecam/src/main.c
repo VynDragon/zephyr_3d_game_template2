@@ -14,8 +14,6 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(main);
 
-#define ENGINE_BLIT_FUNCTION blit_display
-
 #include "engine.h"
 #include "utility.h"
 #include "logo_scene.h"
