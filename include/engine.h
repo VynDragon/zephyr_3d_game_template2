@@ -23,6 +23,8 @@ int ENGINE_BLIT_FUNCTION(L3_COLORTYPE *buffer, uint16_t x, uint16_t y, uint16_t 
 #define ENGINE_VISUAL_MODEL	2
 #define ENGINE_VISUAL_BILLBOARD	3
 #define ENGINE_VISUAL_LIGHT	4
+/* visual.billboard projected onto the models with L3_VISIBLE_DECALS (CONFIG_L3_DECALS) */
+#define ENGINE_VISUAL_DECAL	5
 
 #define ENGINE_MAX_COLLIDERS	 0xFF
 #define ENGINE_MAX_DOBJECTS	0xF

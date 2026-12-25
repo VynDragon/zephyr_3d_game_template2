@@ -123,6 +123,19 @@ config L3_LIGHTS
 	bool "Light support"
 	default n
 
+config L3_DECALS
+	bool "Decal support"
+	default y
+	help
+	  Objects of type ENGINE_VISUAL_DECAL project the texture of their billboard
+	  onto the models that have L3_VISIBLE_DECALS: on what is inside the box
+	  their transform gives and faces them. Without this they are not drawn.
+
+	  Caveats:
+	  - At most L3_MAX_DECALS are drawn per frame and L3_MAX_TRIANGLE_DECALS per
+	  triangle, the others are left out.
+	  - Not drawn with an orthographic camera (focal length of 0).
+
 config L3_VERTEX_CACHE_SIZE
 	int "Size of vertex cache"
 	default 2048

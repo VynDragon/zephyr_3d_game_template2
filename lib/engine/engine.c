@@ -407,6 +407,9 @@ static void build_render_list(void)
 {
 	const L3_Object **render_o = engine_global_objects;
 	size_t o_cnt = 0;
+#ifdef CONFIG_L3_DECALS
+	size_t d_cnt = 0;
+#endif
 	#ifdef CONFIG_L3_LIGHTS
 	const L3_Object **render_l = engine_global_lights;
 	size_t l_cnt = 0;
@@ -431,6 +434,16 @@ static void build_render_list(void)
 	L3_vec3Xmat4(&forward, transMat);
 
 	for (int i = 0; i < engine_objects_count; i++) {
+		/* Never a model: left out even without CONFIG_L3_DECALS */
+		if (engine_objects[i].visual_type == ENGINE_VISUAL_DECAL) {
+#ifdef CONFIG_L3_DECALS
+			if (d_cnt < L3_MAX_DECALS && engine_objects[i].view_range > L3_distanceManhattan(engine_objects[i].visual.transform.translation, engine_camera.transform.translation)) {
+				engine_global_decals[d_cnt] = &(engine_objects[i].visual);
+				d_cnt++;
+			}
+#endif
+			continue;
+		}
 		#ifdef CONFIG_L3_LIGHTS
 		if (engine_objects[i].visual_type == ENGINE_VISUAL_LIGHT) {
 			if (l_cnt >= L3_MAX_LIGHTS) continue;
@@ -467,6 +480,16 @@ static void build_render_list(void)
 
 	if (static_engine_objects_enabled) {
 		for (int i = 0; i < static_engine_objects_count; i++) {
+			/* Never a model: left out even without CONFIG_L3_DECALS */
+			if (static_engine_objects[i].visual_type == ENGINE_VISUAL_DECAL) {
+#ifdef CONFIG_L3_DECALS
+				if (d_cnt < L3_MAX_DECALS && static_engine_objects[i].view_range > L3_distanceManhattan(static_engine_objects[i].visual.transform.translation, engine_camera.transform.translation)) {
+					engine_global_decals[d_cnt] = &(static_engine_objects[i].visual);
+					d_cnt++;
+				}
+#endif
+				continue;
+			}
 			#ifdef CONFIG_L3_LIGHTS
 			if (static_engine_objects[i].visual_type == ENGINE_VISUAL_LIGHT) {
 				if (l_cnt >= L3_MAX_LIGHTS) continue;
@@ -505,6 +528,9 @@ static void build_render_list(void)
 	//LOG_INF("selected %d objects", o_cnt);
 #endif
 	engine_objectCount = o_cnt;
+#ifdef CONFIG_L3_DECALS
+	engine_decalCount = d_cnt;
+#endif
 	#ifdef CONFIG_L3_LIGHTS
 	engine_lightCount = l_cnt;
 	#endif

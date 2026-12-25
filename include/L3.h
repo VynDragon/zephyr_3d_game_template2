@@ -44,6 +44,26 @@ static k_timepoint_t inline L3_FPS_TIMEPOINT(uint64_t fps)
 
 #define L3_MAX_OBJECTS	0x2FF
 #define L3_MAX_LIGHTS	0x8
+#ifdef CONFIG_L3_DECALS
+/* Decals per frame, and per triangle */
+#define L3_MAX_DECALS	8
+#define L3_MAX_TRIANGLE_DECALS	2
+/* Fraction bits of a position in a decal box: 1 << L3_DECAL_FRACTION is its far side */
+#define L3_DECAL_FRACTION	16
+/* 1 / z of a triangle is (1 << L3_DECAL_INV_Z_BITS) / z, with this many more fraction bits
+ * in L3_TriangleInfo
+ */
+#define L3_DECAL_INV_Z_BITS	28
+#define L3_DECAL_INV_Z_FRACTION	8
+/* The pixel function gets the depth back shifted left by this */
+#define L3_DECAL_DEPTH_SHIFT	(32 - L3_DECAL_INV_Z_BITS)
+/* It shifts right by this twice, to stay within 64 bits */
+#define L3_DECAL_SHIFT		20
+/* 1.0 for L3_DecalFrame.box_scale, so that the above ends with L3_DECAL_FRACTION bits */
+#define L3_DECAL_SCALE_BITS	(L3_DECAL_FRACTION + 2 * L3_DECAL_SHIFT - L3_DECAL_DEPTH_SHIFT)
+/* How much a triangle must face a decal to take it, L3_F being fully */
+#define L3_DECAL_FACING_MIN	(L3_F / 8)
+#endif
 
 #define L3_VISIBLE_INVISIBLE			0
 
@@ -67,6 +87,8 @@ static k_timepoint_t inline L3_FPS_TIMEPOINT(uint64_t fps)
 #define L3_VISIBLE_THRESLIGHT			BIT(12)
 #define L3_VISIBLE_LIGHTED_TRIANGLE		BIT(11)
 #define L3_VISIBLE_LIGHTED_PIXEL		BIT(10)
+/* Model takes decals (CONFIG_L3_DECALS) */
+#define L3_VISIBLE_DECALS			BIT(9)
 
 #define L3_VISIBLE_LIGHTED			(L3_VISIBLE_LIGHTED_TRIANGLE | L3_VISIBLE_LIGHTED_PIXEL)
 
@@ -617,6 +639,30 @@ typedef struct
 	};
 } L3_Object;
 
+#ifdef CONFIG_L3_DECALS
+/** A decal ready for the frame being drawn, in camera space. A decal is an object whose
+	billboard gives the texture and transparency, and whose transform gives a box:
+	scale.x by scale.y covered by the texture, projected along local Z+ over scale.z.
+	A pixel has three positions in the box: texture U, texture V and depth. */
+typedef struct
+{
+	const L3_Billboard	*decal;
+	/* Box axes, dot (dx, dy, 1): position change per unit of depth, dx and dy from
+	 * screen center
+	 */
+	L3_Vec3			ray_axis[3];
+	/* Scales the above to the box size */
+	L3_Unit			box_scale[3];
+	/* Position of the camera */
+	L3_Unit			camera_pos[3];
+	/* Projection direction */
+	L3_Unit			direction[3];
+	/* Screen rectangle and depths around the box */
+	L3_ScreenCoord		x0, y0, x1, y1;
+	L3_Unit			z0, z1;
+} L3_DecalFrame;
+#endif
+
 typedef struct {
 	/* 0 is center */
 	L3_Vec4		pos[4];
@@ -637,6 +683,13 @@ typedef struct
 	const L3_Texture	*texture;
 	const L3_Unit		*uvs;
 	L3_COLORTYPE		farColor;
+#ifdef CONFIG_L3_DECALS
+	/* Decals on the triangle */
+	const L3_DecalFrame	*decals[L3_MAX_TRIANGLE_DECALS];
+	L3_Index		decal_cnt;
+	/* Times (dx, dy, 1): 1 / z of the triangle at a pixel. Wraps at 32 bits on purpose */
+	uint32_t		decal_inv_depth[3];
+#endif
 	L3_Vec4			triangleNormal;
 	L3_Mat4 		matWorld;
 	L3_Mat4 		matWorldToObject;
@@ -1052,6 +1105,10 @@ extern L3_ZBUFTYPE L3_zBuffer[L3_MAX_PIXELS];
 extern const L3_Object	*engine_global_objects[L3_MAX_OBJECTS];
 extern L3_Index		engine_objectCount;
 extern L3_Camera	engine_camera;
+#ifdef CONFIG_L3_DECALS
+extern const L3_Object	*engine_global_decals[L3_MAX_DECALS];
+extern L3_Index		engine_decalCount;
+#endif
 #ifdef CONFIG_L3_LIGHTS
 extern const L3_Object	*engine_global_lights[L3_MAX_LIGHTS];
 extern L3_Index 	engine_lightCount;

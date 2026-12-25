@@ -67,6 +67,15 @@ L3_RENDER_BUFFER L3_ZBUFTYPE L3_zBuffer[L3_MAX_PIXELS];
 const L3_Object	*engine_global_objects[L3_MAX_OBJECTS];
 L3_Index		engine_objectCount = 0;
 L3_Camera		engine_camera = {0};
+#ifdef CONFIG_L3_DECALS
+const L3_Object		*engine_global_decals[L3_MAX_DECALS];
+L3_Index		engine_decalCount = 0;
+
+/* Decals of the frame, and its focalLength * L3_HALF_RESOLUTION_X */
+static L3_DecalFrame	_L3_decalFrames[L3_MAX_DECALS];
+static L3_Index		_L3_decalFrameCount;
+static L3_Unit		_L3_decalProj;
+#endif
 #ifdef CONFIG_L3_LIGHTS
 const L3_Object		*engine_global_lights[L3_MAX_LIGHTS];
 L3_Index		engine_lightCount = 0;
@@ -3060,6 +3069,178 @@ void _L3_draw_billboards(L3_Camera camera, const L3_Object *object, L3_Mat4 matC
 	}
 }
 
+#ifdef CONFIG_L3_DECALS
+/* Fills _L3_decalFrames */
+static void _L3_prepareDecals(const L3_Camera *camera, L3_Mat4 matCamera)
+{
+	const int64_t proj = (int64_t)camera->focalLength * L3_HALF_RESOLUTION_X;
+	const L3_Unit near = L3_NEAR;
+
+	_L3_decalFrameCount = 0;
+	_L3_decalProj = proj;
+
+	/* Orthographic projection is not handled */
+	if (camera->focalLength <= 0) {
+		return;
+	}
+
+	for (L3_Index d = 0; d < engine_decalCount; d++) {
+		const L3_Object *object = engine_global_decals[d];
+		const L3_Transform3D *t = &object->transform;
+		const L3_Unit size[3] = {t->scale.x, t->scale.y, t->scale.z};
+		/* Sphere around the box */
+		const L3_Unit radius = (size[0] + size[1] + size[2]) / 2;
+		L3_DecalFrame *f = &_L3_decalFrames[_L3_decalFrameCount];
+		L3_Vec4 center = t->translation;
+		L3_Mat4 axes;
+		int64_t center_px_x, center_px_y, radius_px;
+		bool ok = true;
+
+		if (object->billboard == NULL || object->billboard->texture == NULL ||
+		    size[0] <= 0 || size[1] <= 0 || size[2] <= 0) {
+			continue;
+		}
+
+		/* Box center and axes in camera space, axes[k][i]: coordinate k of axis i */
+		L3_vec3Xmat4(&center, matCamera);
+		if (center.z + radius < near) {
+			continue;
+		}
+		L3_makeRotationMatrixZXY(t->rotation.x, t->rotation.y, t->rotation.z, axes);
+		L3_mat4Xmat4(axes, matCamera);
+
+		for (uint8_t i = 0; i < 3; i++) {
+			/* Texture V goes down, local Y up */
+			const L3_Unit sign = (i == 1) ? -1 : 1;
+			const int64_t center_dot_axis = (int64_t)center.x * axes[0][i] + (int64_t)center.y * axes[1][i] +
+					  (int64_t)center.z * axes[2][i];
+			const int64_t camera_pos = (1 << (L3_DECAL_FRACTION - 1)) - sign *
+				((center_dot_axis * ((1 << L3_DECAL_FRACTION) / L3_F)) / size[i]);
+			const int64_t box_scale = ((int64_t)1 << L3_DECAL_SCALE_BITS) /
+						  (proj * L3_F * size[i]);
+
+			f->ray_axis[i].x = sign * axes[0][i] * L3_F;
+			f->ray_axis[i].y = -sign * axes[1][i] * L3_F;
+			f->ray_axis[i].z = sign * axes[2][i] * (L3_Unit)proj;
+			f->box_scale[i] = box_scale;
+			f->camera_pos[i] = camera_pos;
+			f->direction[i] = axes[i][2];
+			/* Too far or too small */
+			ok = ok && camera_pos == (int32_t)camera_pos && box_scale == (int32_t)box_scale;
+		}
+		if (!ok) {
+			continue;
+		}
+
+		if (center.z - radius < near) {
+			/* Crosses the near plane: anywhere on screen */
+			f->x0 = 0;
+			f->y0 = 0;
+			f->x1 = L3_RESOLUTION_X - 1;
+			f->y1 = L3_RESOLUTION_Y - 1;
+		} else {
+			/* In pixels from the screen center */
+			center_px_x = (center.x * proj) / ((int64_t)center.z * L3_F);
+			center_px_y = -(center.y * proj) / ((int64_t)center.z * L3_F);
+			radius_px = (radius * (proj / L3_F + MAX(llabs(center_px_x),
+								 llabs(center_px_y)))) /
+				    (center.z - radius) + 2;
+			if (center_px_x + radius_px < -L3_HALF_RESOLUTION_X ||
+			    center_px_x - radius_px >= L3_HALF_RESOLUTION_X ||
+			    center_px_y + radius_px < -L3_HALF_RESOLUTION_Y ||
+			    center_px_y - radius_px >= L3_HALF_RESOLUTION_Y) {
+				continue;
+			}
+			f->x0 = MAX(L3_HALF_RESOLUTION_X + center_px_x - radius_px, 0);
+			f->y0 = MAX(L3_HALF_RESOLUTION_Y + center_px_y - radius_px, 0);
+			f->x1 = MIN(L3_HALF_RESOLUTION_X + center_px_x + radius_px, L3_RESOLUTION_X - 1);
+			f->y1 = MIN(L3_HALF_RESOLUTION_Y + center_px_y + radius_px, L3_RESOLUTION_Y - 1);
+		}
+		f->z0 = center.z - radius;
+		f->z1 = center.z + radius;
+		f->decal = object->billboard;
+		_L3_decalFrameCount++;
+	}
+}
+
+/* Sets the decals of a projected triangle: the ones it may be in the box of and faces */
+static inline void _L3_triangleDecals(L3_TriangleInfo *triangleInfos)
+{
+	const L3_Vec4 *p = triangleInfos->trianglePoints_screen.all;
+	const L3_Index points = (_L3_projectedTriangleState == 2) ? 6 : 3;
+	L3_Unit tri_min[3] = {p[0].x, p[0].y, p[0].z};
+	L3_Unit tri_max[3] = {p[0].x, p[0].y, p[0].z};
+	int64_t x1, y1, x2, y2, area;
+	int64_t inv_z0, inv_z1, inv_z2, inv_z_dx, inv_z_dy, inv_z_base, normal_x, normal_y, facing_limit;
+	L3_Index count = 0;
+
+	for (L3_Index point = 1; point < points; point++) {
+		tri_min[0] = L3_min(tri_min[0], p[point].x);
+		tri_max[0] = L3_max(tri_max[0], p[point].x);
+		tri_min[1] = L3_min(tri_min[1], p[point].y);
+		tri_max[1] = L3_max(tri_max[1], p[point].y);
+		tri_min[2] = L3_min(tri_min[2], p[point].z);
+		tri_max[2] = L3_max(tri_max[2], p[point].z);
+	}
+
+	for (L3_Index i = 0; i < _L3_decalFrameCount && count < L3_MAX_TRIANGLE_DECALS; i++) {
+		const L3_DecalFrame *f = &_L3_decalFrames[i];
+
+		if (tri_max[0] >= f->x0 && tri_min[0] <= f->x1 && tri_max[1] >= f->y0 && tri_min[1] <= f->y1 &&
+		    tri_max[2] >= f->z0 && tri_min[2] <= f->z1) {
+			triangleInfos->decals[count] = f;
+			count++;
+		}
+	}
+	if (count == 0 || tri_min[2] <= 0) {
+		return;
+	}
+
+	x1 = p[1].x - p[0].x;
+	y1 = p[1].y - p[0].y;
+	x2 = p[2].x - p[0].x;
+	y2 = p[2].y - p[0].y;
+	area = x1 * y2 - x2 * y1;
+	if (area == 0) {
+		return;
+	}
+
+	/* 1 / z is linear on screen: plane through the corners */
+	inv_z0 = (1 << L3_DECAL_INV_Z_BITS) / p[0].z;
+	inv_z1 = (1 << L3_DECAL_INV_Z_BITS) / p[1].z - inv_z0;
+	inv_z2 = (1 << L3_DECAL_INV_Z_BITS) / p[2].z - inv_z0;
+	inv_z_dx = ((inv_z1 * y2 - inv_z2 * y1) * (1 << L3_DECAL_INV_Z_FRACTION)) / area;
+	inv_z_dy = ((inv_z2 * x1 - inv_z1 * x2) * (1 << L3_DECAL_INV_Z_FRACTION)) / area;
+	if (inv_z_dx != (int32_t)inv_z_dx || inv_z_dy != (int32_t)inv_z_dy) {
+		/* Edge-on */
+		return;
+	}
+	inv_z_base = inv_z0 * (1 << L3_DECAL_INV_Z_FRACTION) -
+		     inv_z_dx * (p[0].x - L3_HALF_RESOLUTION_X) -
+		     inv_z_dy * (p[0].y - L3_HALF_RESOLUTION_Y);
+	triangleInfos->decal_inv_depth[0] = inv_z_dx;
+	triangleInfos->decal_inv_depth[1] = inv_z_dy;
+	triangleInfos->decal_inv_depth[2] = inv_z_base;
+
+	/* The plane gives the triangle normal, away from the camera: (normal_x, normal_y,
+	 * inv_z_base). Its length is taken as the sum of the three.
+	 */
+	normal_x = (inv_z_dx * _L3_decalProj) / L3_F;
+	normal_y = -(inv_z_dy * _L3_decalProj) / L3_F;
+	facing_limit = (llabs(normal_x) + llabs(normal_y) + llabs(inv_z_base)) *
+		       L3_DECAL_FACING_MIN;
+	for (L3_Index i = 0; i < count; i++) {
+		const L3_DecalFrame *f = triangleInfos->decals[i];
+
+		if (normal_x * f->direction[0] + normal_y * f->direction[1] +
+		    inv_z_base * f->direction[2] > facing_limit) {
+			triangleInfos->decals[triangleInfos->decal_cnt] = f;
+			triangleInfos->decal_cnt++;
+		}
+	}
+}
+#endif
+
 /* returns triangles drawn */
 __attribute__((flatten))
 L3_PERFORMANCE_FUNCTION
@@ -3080,6 +3261,9 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 
 	/* Camera matrix */
 	L3_makeCameraMatrix(camera.transform,matCamera);
+#ifdef CONFIG_L3_DECALS
+	_L3_prepareDecals(&camera, matCamera);
+#endif
 
 	for (objectIndex = 0; objectIndex < objectCount; ++objectIndex)
 	{
@@ -3179,6 +3363,13 @@ uint32_t L3_draw(L3_Camera camera, const L3_Object **objects, L3_Index objectCou
 
 			if (visible)
 			{
+#ifdef CONFIG_L3_DECALS
+				triangleInfos.decal_cnt = 0;
+				if (_L3_decalFrameCount > 0 &&
+				    (triangleInfos.object->config.visible & L3_VISIBLE_DECALS)) {
+					_L3_triangleDecals(&triangleInfos);
+				}
+#endif
 				/* Fetch object-space triangle normals if available, and only for the
 				 * shading modes that use them: it is a flash read per drawn triangle.
 				 */
@@ -3309,6 +3500,64 @@ static L3_Unit	triangleLightDistance[4];
 static L3_COLORTYPE triangleLightColor[4];
 bool has_light = false;
 
+#ifdef CONFIG_L3_DECALS
+/* Draws the decals of the triangle over the color of a pixel. Kept out of the pixel function
+ * for the pixels that have none.
+ */
+static __attribute__((noinline)) L3_PERFORMANCE_FUNCTION
+L3_COLORTYPE _L3_decalPixel(const L3_PixelInfo *p, L3_COLORTYPE color)
+{
+	const L3_TriangleInfo *tri = p->triangle;
+
+	for (L3_Index slot = 0; slot < tri->decal_cnt; slot++) {
+		const L3_DecalFrame *f = tri->decals[slot];
+		const L3_Texture *tex = f->decal->texture;
+		const L3_Unit dx = p->x - L3_HALF_RESOLUTION_X;
+		const L3_Unit dy = p->y - L3_HALF_RESOLUTION_Y;
+		int64_t box_pos[3];
+		uint32_t inv_depth, shifted_depth, texel;
+		uint8_t axis;
+
+		if (p->x < f->x0 || p->x > f->x1 || p->y < f->y0 || p->y > f->y1) {
+			continue;
+		}
+
+		inv_depth = (tri->decal_inv_depth[0] * (uint32_t)dx +
+			     tri->decal_inv_depth[1] * (uint32_t)dy + tri->decal_inv_depth[2]) >>
+			    L3_DECAL_INV_Z_FRACTION;
+		if (inv_depth == 0 || inv_depth > (1U << (L3_DECAL_INV_Z_BITS - 4))) {
+			continue;
+		}
+
+		shifted_depth = UINT32_MAX / inv_depth;
+		for (axis = 0; axis < 3; axis++) {
+			const L3_Unit ray_dot_axis = f->ray_axis[axis].x * dx +
+						     f->ray_axis[axis].y * dy + f->ray_axis[axis].z;
+
+			box_pos[axis] = (((((int64_t)shifted_depth * ray_dot_axis) >> L3_DECAL_SHIFT) *
+					  f->box_scale[axis]) >> L3_DECAL_SHIFT) + f->camera_pos[axis];
+			/* Outside the box */
+			if (((uint64_t)box_pos[axis] >> L3_DECAL_FRACTION) != 0) {
+				break;
+			}
+		}
+		if (axis < 3) {
+			continue;
+		}
+
+		texel = tex->data[(((uint32_t)box_pos[0] * tex->width) >> L3_DECAL_FRACTION) +
+				  (((uint32_t)box_pos[1] * tex->height) >> L3_DECAL_FRACTION) *
+				  tex->width];
+		if (texel > f->decal->transparency.transparency_threshold) {
+			color = (color * (0xFF - f->decal->transparency.transparency) +
+				 texel * f->decal->transparency.transparency) / 0xFF;
+		}
+	}
+
+	return color;
+}
+#endif
+
 L3_PERFORMANCE_FUNCTION
 inline void zephyr_putpixel(L3_PixelInfo *p)
 {
@@ -3341,6 +3590,12 @@ inline void zephyr_putpixel(L3_PixelInfo *p)
 			}
 		}
 	}
+#ifdef CONFIG_L3_DECALS
+	/* Decals, before the lights to be lit too */
+	if (unlikely(p->triangle->decal_cnt > 0)) {
+		color = _L3_decalPixel(p, color);
+	}
+#endif
 	/* Only modify color if under light threshold */
 	if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_THRESLIGHT ? color <= L3_COLORTYPE_LIGHT_THRES : true) {
 		if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_DISTANCELIGHT) {
