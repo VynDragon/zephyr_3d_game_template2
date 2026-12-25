@@ -1,7 +1,7 @@
 import pywavefront
 import argparse
 from pathlib import Path
-from PIL import Image
+from l3_tools import load_texture, write_texture
 
 parser = argparse.ArgumentParser(
                     prog='obj2c',
@@ -22,17 +22,5 @@ if args.name is not None:
 	data_name = args.name
 data_texture_name = data_name
 
-tex = Image.open(args.filename_in)
-tex = tex.resize((args.width, args.height))
-tex = tex.convert("L")
-
-file_out.write("static const L3_COLORTYPE " +  data_texture_name + "_data[" + str(args.width * args.height) + "] = {\n")
-for p in list(tex.getdata()):
-	file_out.write(str(p) + ",")
-file_out.write("};\n")
-
-file_out.write("static const L3_Texture " + data_texture_name + "= {\n")
-file_out.write(".width = " + str(args.width) + ",\n")
-file_out.write(".height = " + str(args.height) + ",\n")
-file_out.write(".data = " + data_texture_name + "_data,\n")
-file_out.write("};\n")
+tex = load_texture(args.filename_in, args.width, args.height)
+write_texture(file_out, data_texture_name, tex, args.width, args.height)

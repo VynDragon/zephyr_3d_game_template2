@@ -1,7 +1,7 @@
 import pywavefront
 import argparse
 from pathlib import Path
-from PIL import Image
+from l3_tools import load_texture, write_texture, write_default_transform
 
 DEFAULT_SET = [
 	"Right",
@@ -59,18 +59,7 @@ while True:
 				file_out.write("&" + data_bb_name + "_" + str(p) + ",\n")
 			file_out.write("};\n")
 			file_out.write("static const L3_Object " +  data_name + " = {\n")
-			file_out.write(".transform.scale.x = L3_F,\n")
-			file_out.write(".transform.scale.y = L3_F,\n")
-			file_out.write(".transform.scale.z = L3_F,\n")
-			file_out.write(".transform.scale.w = 0,\n")
-			file_out.write(".transform.translation.x = 0,\n")
-			file_out.write(".transform.translation.y = 0.825*L3_F,\n")
-			file_out.write(".transform.translation.z = 0,\n")
-			file_out.write(".transform.translation.w = L3_F,\n")
-			file_out.write(".transform.rotation.x = 0,\n")
-			file_out.write(".transform.rotation.y = 0,\n")
-			file_out.write(".transform.rotation.z = 0,\n")
-			file_out.write(".transform.rotation.w = L3_F,\n")
+			write_default_transform(file_out, "0.825*L3_F")
 			file_out.write(".config.backfaceCulling = 0,\n")
 			file_out.write(".solid_color = 0xff,\n")
 			file_out.write(".billboard_3D = &" + data_bb_name + "_0" + ",\n")
@@ -81,23 +70,12 @@ while True:
 
 		print("Processing {}...".format(image_path))
 
-		tex = Image.open(image_path)
-		tex = tex.resize((args.width, args.height))
-		tex = tex.convert("L")
+		tex = load_texture(image_path, args.width, args.height)
 
 		data_texture_name_here = data_texture_name + "_" + str(frame_index) + "_" + set_i
 		set_textures.append(data_texture_name_here)
 
-		file_out.write("static const L3_COLORTYPE " +  data_texture_name_here + "_data[" + str(args.width * args.height) + "] = {\n")
-		for p in list(tex.getdata()):
-			file_out.write(str(p) + ",")
-		file_out.write("};\n")
-
-		file_out.write("static const L3_Texture " + data_texture_name_here + " = {\n")
-		file_out.write(".width = " + str(args.width) + ",\n")
-		file_out.write(".height = " + str(args.height) + ",\n")
-		file_out.write(".data = " + data_texture_name_here + "_data,\n")
-		file_out.write("};\n")
+		write_texture(file_out, data_texture_name_here, tex, args.width, args.height)
 
 	data_bb_name_here = data_bb_name + "_" + str(frame_index)
 

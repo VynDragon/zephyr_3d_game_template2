@@ -4,10 +4,17 @@ from pathlib import Path
 import os
 import glob
 import json
-from PIL import Image
+import sys
+
+# resolve() because the projects using this script symlink it
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from l3_tools import (
+	OBJ, get_mesh, load_texture, write_texture, write_bounds,
+	write_vertices, write_indexes, write_model_textures, write_texture_indexes, write_uvs,
+	has_normals, write_normals, write_model, write_model_object,
+)
 
 MODEL_SCALE = 512
-MUL_UV = 1
 # For legacy
 DO_FLIP_Z = True
 
@@ -15,73 +22,6 @@ DO_FLIP_Z = True
 Z_MUL = 1.0
 if DO_FLIP_Z:
 	Z_MUL = -1.0
-
-def write_bounds(file_out, vertices_name, vertices, scale):
-	"""Bounding box of the model, same values as L3_computeModelBounds gives"""
-	if len(vertices) == 0:
-		lo = [0, 0, 0]
-		hi = [0, 0, 0]
-	else:
-		lo = [min(int(v[k] * scale) for v in vertices) for k in range(3)]
-		hi = [max(int(v[k] * scale) for v in vertices) for k in range(3)]
-	center = [lo[k] + (hi[k] - lo[k]) // 2 for k in range(3)]
-	half = [(hi[k] - lo[k]) // 2 + 1 for k in range(3)]
-	file_out.write("static const L3_Bounds " + vertices_name + "_bounds = {\n")
-	file_out.write(".center = {.x = " + str(center[0]) + ", .y = " + str(center[1]) + ", .z = " + str(center[2]) + "},\n")
-	file_out.write(".half = {.x = " + str(half[0]) + ", .y = " + str(half[1]) + ", .z = " + str(half[2]) + "},\n")
-	file_out.write("};\n")
-
-class FACE:
-	def __init__(self, vertice_indexes: tuple, uv: tuple, normals: tuple, material_index: int):
-		self.vertice_indexes = vertice_indexes
-		self.uv = uv
-		self.material_index = material_index
-		self.normals = normals
-
-class OBJ:
-	def __init__(self, object_in):
-		self.vertices = []
-		self.faces = []
-		for vertex in object_in.vertices:
-			self.vertices.append((vertex[0], vertex[1], vertex[2]))
-
-		for mesh in object_in.mesh_list:
-			face_total = 0
-			for matid, mat in enumerate(mesh.materials):
-				face_data_len = 5
-				if mat.vertex_format == "T2F_N3F_V3F":
-					face_data_len = 8
-				elif mat.vertex_format == "T2F_V3F":
-					face_data_len = 5
-				elif mat.vertex_format == "N3F_V3F":
-					face_data_len = 6
-				elif mat.vertex_format == "V3F":
-					face_data_len = 3
-				else:
-					raise Exception("Unsupported face format")
-				face_cnt = len(mat.vertices) / (face_data_len * 3)
-				if float(int(face_cnt)) != face_cnt:
-					raise Exception("Invalid face count")
-				face_cnt = int(face_cnt)
-				for fi in range(face_cnt):
-					face = mesh.faces[face_total + fi]
-					face0uv = None
-					face1uv = None
-					face2uv = None
-					if face_data_len == 8 or face_data_len == 5:
-						face0uv = (mat.vertices[fi * face_data_len * 3], mat.vertices[fi * face_data_len * 3 + 1])
-						face1uv = (mat.vertices[fi * face_data_len * 3 + face_data_len], mat.vertices[fi * face_data_len * 3 + face_data_len + 1])
-						face2uv = (mat.vertices[fi * face_data_len * 3 + face_data_len * 2], mat.vertices[fi * face_data_len * 3 + face_data_len * 2 + 1])
-
-					face0n = None
-					face1n = None
-					face2n = None
-					if face_data_len == 8:
-						face0n = (mat.vertices[fi * face_data_len * 3 + 2], mat.vertices[fi * face_data_len * 3 + 3], mat.vertices[fi * face_data_len * 3 + 4])
-						face1n = (mat.vertices[fi * face_data_len * 3 + face_data_len + 2], mat.vertices[fi * face_data_len * 3 + face_data_len + 3], mat.vertices[fi * face_data_len * 3 + face_data_len + 4])
-						face2n = (mat.vertices[fi * face_data_len * 3 + face_data_len * 2 + 2], mat.vertices[fi * face_data_len * 3 + face_data_len * 2 + 3], mat.vertices[fi * face_data_len * 3 + face_data_len * 2 + 4])
-					self.faces.append(FACE((face[0], face[1], face[2]), (face0uv, face1uv, face2uv), (face0n, face1n, face2n), matid))
-				face_total += face_cnt
 
 def generate_model_header_textured(name, model_path, textures, out_path):
 	data_vertices_name = name + "_vertices"
@@ -93,10 +33,7 @@ def generate_model_header_textured(name, model_path, textures, out_path):
 	data_model_name = name
 
 	object_in = pywavefront.Wavefront(model_path, collect_faces=True)
-	if len(object_in.mesh_list) > 1:
-		raise Exception("More than 1 mesh in obj file")
-
-	mesh = object_in.mesh_list[0]
+	mesh = get_mesh(object_in)
 
 	obj = OBJ(object_in)
 
@@ -105,75 +42,21 @@ def generate_model_header_textured(name, model_path, textures, out_path):
 
 	file_out = open(out_path, "xt")
 
-	file_out.write("#pragma once\nstatic const L3_Unit " +  data_vertices_name + "[] = {\n")
-	for vertex in obj.vertices:
-		x = int(vertex[0] * MODEL_SCALE)
-		y = int(vertex[1] * MODEL_SCALE)
-		z = Z_MUL * int(vertex[2] * MODEL_SCALE)
-		file_out.write(str(x) + "," + str(y) + "," + str(z) + ",\n")
-	file_out.write("};\n")
+	file_out.write("#pragma once\n")
+	write_vertices(file_out, data_vertices_name, obj.vertices, MODEL_SCALE, Z_MUL)
 	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
+	write_indexes(file_out, data_index_name, obj.faces)
+	write_model_textures(file_out, data_texture_name, [tex[0] for tex in textures])
+	write_texture_indexes(file_out, data_texindex_name, obj.faces)
+	write_uvs(file_out, data_uv_name, obj.faces, [(tex[1], tex[2]) for tex in textures])
 
-	file_out.write("static const L3_Index " +  data_index_name + "[] = {\n")
-	for face in obj.faces:
-		file_out.write(str(face.vertice_indexes[0]) + ", " + str(face.vertice_indexes[1]) + ", " + str(face.vertice_indexes[2]) + ",\n")
-	file_out.write("};\n")
-
-	file_out.write("static const L3_Texture *" +  data_texture_name + "[] = {\n")
-	for tex in textures:
-		if tex[0] is None:
-			file_out.write("0,\n")
-		else:
-			file_out.write("&" + tex[0] + ",\n")
-	file_out.write("};\n")
-
-	file_out.write("static const L3_Index " +  data_texindex_name + "[] = {\n")
-	for face in obj.faces:
-		if face.material_index is None:
-			file_out.write(str(-1) + ",")
-		else:
-			file_out.write(str(face.material_index) + ",")
-	file_out.write("};\n")
-
-	file_out.write("static const L3_Unit " +  data_uv_name + "[] = {\n")
-	for face in obj.faces:
-		if face.material_index is None:
-			file_out.write(str(0) + ", " + str(0) + ",\n")
-			file_out.write(str(0) + ", " + str(0) + ",\n")
-			file_out.write(str(0) + ", " + str(0) + ",\n")
-		else:
-			texture_width = textures[face.material_index][1]
-			texture_height = textures[face.material_index][2]
-			# with fix for UV being the wrong way for some reason
-			file_out.write(str(int(face.uv[0][0] * texture_width * MUL_UV)) + ", " + str(int(texture_height * MUL_UV - face.uv[0][1] * texture_height * MUL_UV)) + ",\n")
-			file_out.write(str(int(face.uv[1][0] * texture_width * MUL_UV)) + ", " + str(int(texture_height * MUL_UV - face.uv[1][1] * texture_height * MUL_UV)) + ",\n")
-			file_out.write(str(int(face.uv[2][0] * texture_width * MUL_UV)) + ", " + str(int(texture_height * MUL_UV - face.uv[2][1] * texture_height * MUL_UV)) + ",\n")
-	file_out.write("};\n")
-
-	has_normals = True
-
-	if face.normals[0] is None:
-		has_normals = False
+	if has_normals(obj.faces):
+		write_normals(file_out, data_normals_name, [face.normals[0] for face in obj.faces], Z_MUL)
 	else:
-		file_out.write("static const L3_Unit " +  data_normals_name + "[] = {\n")
-		for face in obj.faces:
-			file_out.write(str(face.normals[0][0]) + " * L3_F, " + str(face.normals[0][1]) + " * L3_F, " + str(Z_MUL * face.normals[0][2]) + " * L3_F,\n")
-		file_out.write("};\n")
+		data_normals_name = "NULL"
 
-	file_out.write("static const L3_Model3D " +  data_model_name + " = {\n")
-	file_out.write(".vertices = " + data_vertices_name + ",\n")
-	file_out.write(".bounds = &" + data_vertices_name + "_bounds,\n")
-	file_out.write(".triangleCount = " + str(len(mesh.faces)) + ",\n")
-	file_out.write(".vertexCount = " + str(len(object_in.vertices)) + ",\n")
-	file_out.write(".triangles = " + data_index_name + ",\n")
-	file_out.write(".triangleTextures = " + data_texture_name + ",\n")
-	file_out.write(".triangleUVs = " + data_uv_name + ",\n")
-	file_out.write(".triangleTextureIndex = " + data_texindex_name + ",\n")
-	if has_normals:
-		file_out.write(".triangleNormals = " + data_normals_name + ",\n")
-	else:
-		file_out.write(".triangleNormals = NULL,\n")
-	file_out.write("};\n")
+	write_model(file_out, data_model_name, data_vertices_name, data_index_name, len(mesh.faces), len(object_in.vertices),
+		    data_vertices_name + "_bounds", data_texture_name, data_uv_name, data_texindex_name, data_normals_name)
 	file_out.close()
 
 def generate_model_header_notex(name, model_path, out_path):
@@ -184,56 +67,30 @@ def generate_model_header_notex(name, model_path, out_path):
 
 	object_in = pywavefront.Wavefront(model_path, collect_faces=True)
 
-	if len(object_in.mesh_list) > 1:
-		raise Exception("More than 1 mesh in obj file")
-
-	mesh = object_in.mesh_list[0]
+	mesh = get_mesh(object_in)
 
 	obj = OBJ(object_in)
 
 	file_out = open(out_path, "xt")
 
-	file_out.write("#pragma once\nstatic const L3_Unit " +  data_vertices_name + "[] = {\n")
-	for vertex in obj.vertices:
-		x = int(vertex[0] * MODEL_SCALE)
-		y = int(vertex[1] * MODEL_SCALE)
-		z = int(vertex[2] * MODEL_SCALE)
-		file_out.write(str(x) + "," + str(y) + "," + str(z) + ",\n")
-	file_out.write("};\n")
+	file_out.write("#pragma once\n")
+	write_vertices(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
 	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
+	write_indexes(file_out, data_index_name, obj.faces)
 
-	file_out.write("static const L3_Index " +  data_index_name + "[] = {\n")
-	for face in obj.faces:
-		file_out.write(str(face.vertice_indexes[0]) + ", " + str(face.vertice_indexes[1]) + ", " + str(face.vertice_indexes[2]) + ",\n")
-	file_out.write("};\n")
-
-	has_normals = True
-
-	if face.normals[0] is None:
-		has_normals = False
-	else:
-		file_out.write("static const L3_Unit " +  data_normals_name + "[] = {\n")
+	if has_normals(obj.faces):
+		normals = []
 		for face in obj.faces:
 			normalx = (face.normals[0][0] + face.normals[1][0] + face.normals[2][0]) / 3
 			normaly = (face.normals[0][1] + face.normals[1][1] + face.normals[2][1]) / 3
 			normalz = (face.normals[0][2] + face.normals[1][2] + face.normals[2][2]) / 3
-			file_out.write(str(normalx) + " * L3_F," + str(normaly) + " * L3_F," + str(normalz) + " * L3_F,\n")
-		file_out.write("};\n")
-
-	file_out.write("static const L3_Model3D " +  data_model_name + " = {\n")
-	file_out.write(".vertices = " + data_vertices_name + ",\n")
-	file_out.write(".bounds = &" + data_vertices_name + "_bounds,\n")
-	file_out.write(".triangleCount = " + str(len(mesh.faces)) + ",\n")
-	file_out.write(".vertexCount = " + str(len(object_in.vertices)) + ",\n")
-	file_out.write(".triangles = " + data_index_name + ",\n")
-	file_out.write(".triangleTextures = NULL,\n")
-	file_out.write(".triangleUVs = NULL,\n")
-	file_out.write(".triangleTextureIndex = NULL,\n")
-	if has_normals:
-		file_out.write(".triangleNormals = " + data_normals_name + ",\n")
+			normals.append((normalx, normaly, normalz))
+		write_normals(file_out, data_normals_name, normals)
 	else:
-		file_out.write(".triangleNormals = NULL,\n")
-	file_out.write("};\n")
+		data_normals_name = "NULL"
+
+	write_model(file_out, data_model_name, data_vertices_name, data_index_name, len(mesh.faces), len(object_in.vertices),
+		    data_vertices_name + "_bounds", normals_name=data_normals_name)
 	file_out.close()
 
 def generate_billboard_header(tool_path, name, bill_path, out_path, width: int, height: int):
@@ -266,27 +123,11 @@ def generate_object_header(name, model_name, output_path, textured = False, col_
 			file_out.write(".colliderCount = ARRAY_SIZE(" + name + "_colliders),\n")
 			file_out.write("};\n")
 
-		file_out.write("static const L3_Object " +  name + "_object = {\n")
-		file_out.write(".transform.scale.x = L3_F,\n")
-		file_out.write(".transform.scale.y = L3_F,\n")
-		file_out.write(".transform.scale.z = L3_F,\n")
-		file_out.write(".transform.scale.w = 0,\n")
-		file_out.write(".transform.translation.x = 0,\n")
-		file_out.write(".transform.translation.y = 0,\n")
-		file_out.write(".transform.translation.z = 0,\n")
-		file_out.write(".transform.translation.w = L3_F,\n")
-		file_out.write(".transform.rotation.x = 0,\n")
-		file_out.write(".transform.rotation.y = 0,\n")
-		file_out.write(".transform.rotation.z = 0,\n")
-		file_out.write(".transform.rotation.w = L3_F,\n")
-		file_out.write(".config.backfaceCulling = 2,\n")
 		if textured:
-			file_out.write(".config.visible = L3_VISIBLE_MODEL_TEXTURED | L3_VISIBLE_NORMALDIFF,\n")
+			visible = "L3_VISIBLE_MODEL_TEXTURED | L3_VISIBLE_NORMALDIFF"
 		else:
-			file_out.write(".config.visible = L3_VISIBLE_MODEL_SOLID | L3_VISIBLE_NORMALDIFF,\n")
-		file_out.write(".solid_color = 0x80,\n")
-		file_out.write(".model = &" + model_name + ",\n")
-		file_out.write("};\n")
+			visible = "L3_VISIBLE_MODEL_SOLID | L3_VISIBLE_NORMALDIFF"
+		write_model_object(file_out, name + "_object", model_name, 2, visible, "0x80")
 
 		file_out.write("static const Engine_Object " +  name + " = {\n")
 		file_out.write(".visual = " + name + "_object,\n")
@@ -336,19 +177,9 @@ for conf_path in glob.glob(os.path.join(glob.escape(args.data_folder), "**/*.jso
 			image_path = os.path.join(glob.escape(args.data_folder), conf["texture_path"])
 			image_rel_path = Path(image_path).relative_to(Path(args.data_folder))
 			image_out_path = str(image_rel_path.parent.joinpath(image_rel_path.stem))
-			tex = Image.open(image_path)
-			tex = tex.resize((conf["width"], conf["height"]))
-			tex = tex.convert("L")
+			tex = load_texture(image_path, conf["width"], conf["height"])
 			with open(conf_out_path_h, "tx") as file_out:
-				file_out.write("static const L3_COLORTYPE " + conf_name + "_data[" + str(conf["width"] * conf["height"]) + "] = {\n")
-				for p in list(tex.getdata()):
-					file_out.write(str(p) + ",")
-				file_out.write("};\n")
-				file_out.write("static const L3_Texture " + conf_name + "= {\n")
-				file_out.write(".width = " + str(conf["width"]) + ",\n")
-				file_out.write(".height = " + str(conf["height"]) + ",\n")
-				file_out.write(".data = " + conf_name + "_data,\n")
-				file_out.write("};\n")
+				write_texture(file_out, conf_name, tex, conf["width"], conf["height"])
 			textures.append((conf_name, conf["width"], conf["height"]))
 			includes.append("#include \"" + str(conf_rel_out_path) + ".h\"\n")
 
