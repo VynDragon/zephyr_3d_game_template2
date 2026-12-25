@@ -110,6 +110,12 @@ void engine_UI_lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8
 {
 	const int32_t w = area->x2 - area->x1 + 1;
 
+	/* Only flush the engine UI display, other displays take care of themselves */
+	if (display != lvgl_display) {
+		lv_display_flush_ready(display);
+		return;
+	}
+
 	for (int32_t y = area->y1; y <= area->y2; y++) {
 		/* The UI is drawn one row up, as it always was. The row above the first one
 		 * does not exist.
