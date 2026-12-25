@@ -9,6 +9,8 @@ When determining what value to put in CONFIG_TARGET_RENDER_FPS, use rFPS minus 4
 
 ### Performance table rendering freecam at 128x64 L8
 
+⚠️ NOT UP TO DATE ⚠️
+
 |Microcontroller|Coremark (Rounded)|rFPS Performance|TARGET_RENDER_FPS|Good?|
 |---|---|---|---|---|
 |BL616|1000|18 FPS|14 FPS|➖|
@@ -51,3 +53,8 @@ Freecam on Ai-M61-32S-kit Overclocked ot 480MHz
 
 [bl616_480M_bench.webm](https://github.com/user-attachments/assets/6efed0ed-e3ed-4376-93a3-52f24d798bfb)
 
+### On LLM usage and quality
+
+This is one project where code quality is secondary (if it wasn't already obvious from how shit some of the code is),
+and where shortcuts are considered acceptable, as the engine bit itself is exclusively a support structure for other end-goals, instead of a goal in itself.
+So in here I don't mind throwing a LLM at it as much as my usual work, however I try to ensure I fully understand the changes, both from a code and a mathematical aspect, and still heavily scrutinize the results.
