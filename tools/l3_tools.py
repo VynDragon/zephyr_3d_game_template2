@@ -80,7 +80,7 @@ def write_texture(file_out, name, tex, width, height):
 	file_out.write(".data = " + name + "_data,\n")
 	file_out.write("};\n")
 
-def write_bounds(file_out, vertices_name, vertices, scale):
+def write_bounds(file_out, vertices_name, vertices, scale, z_mul=1):
 	"""Bounding box of the model, same values as L3_computeModelBounds gives"""
 	if len(vertices) == 0:
 		lo = [0, 0, 0]
@@ -88,6 +88,8 @@ def write_bounds(file_out, vertices_name, vertices, scale):
 	else:
 		lo = [min(int(v[k] * scale) for v in vertices) for k in range(3)]
 		hi = [max(int(v[k] * scale) for v in vertices) for k in range(3)]
+	if z_mul < 0:
+		lo[2], hi[2] = -hi[2], -lo[2]
 	center = [lo[k] + (hi[k] - lo[k]) // 2 for k in range(3)]
 	half = [(hi[k] - lo[k]) // 2 + 1 for k in range(3)]
 	file_out.write("static const L3_Bounds " + vertices_name + "_bounds = {\n")

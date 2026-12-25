@@ -44,7 +44,7 @@ def generate_model_header_textured(name, model_path, textures, out_path):
 
 	file_out.write("#pragma once\n")
 	write_vertices(file_out, data_vertices_name, obj.vertices, MODEL_SCALE, Z_MUL)
-	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
+	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE, Z_MUL)
 	write_indexes(file_out, data_index_name, obj.faces)
 	write_model_textures(file_out, data_texture_name, [tex[0] for tex in textures])
 	write_texture_indexes(file_out, data_texindex_name, obj.faces)
@@ -74,8 +74,8 @@ def generate_model_header_notex(name, model_path, out_path):
 	file_out = open(out_path, "xt")
 
 	file_out.write("#pragma once\n")
-	write_vertices(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
-	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE)
+	write_vertices(file_out, data_vertices_name, obj.vertices, MODEL_SCALE, Z_MUL)
+	write_bounds(file_out, data_vertices_name, obj.vertices, MODEL_SCALE, Z_MUL)
 	write_indexes(file_out, data_index_name, obj.faces)
 
 	if has_normals(obj.faces):
@@ -85,7 +85,7 @@ def generate_model_header_notex(name, model_path, out_path):
 			normaly = (face.normals[0][1] + face.normals[1][1] + face.normals[2][1]) / 3
 			normalz = (face.normals[0][2] + face.normals[1][2] + face.normals[2][2]) / 3
 			normals.append((normalx, normaly, normalz))
-		write_normals(file_out, data_normals_name, normals)
+		write_normals(file_out, data_normals_name, normals, Z_MUL)
 	else:
 		data_normals_name = "NULL"
 
