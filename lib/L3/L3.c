@@ -2602,10 +2602,7 @@ static inline int8_t L3_triangleIsVisible(
 			clipTest(x,<,0) ||
 			clipTest(x,>=,L3_RESOLUTION_X) ||
 			clipTest(y,<,0) ||
-			clipTest(y,>,L3_RESOLUTION_Y) ||
-			sizeTest(x,L3_TRI_OVRFL) ||
-			sizeTest(y,L3_TRI_OVRFL) ||
-			sizeTest(z,L3_TRI_OVRFL)
+			clipTest(y,>,L3_RESOLUTION_Y)
 		)
 		return 0;
 
@@ -3017,10 +3014,7 @@ bool _L3_cachedTriangleIsVisible(const L3_CachedVertex *v0, const L3_CachedVerte
 		clipTest(x,<,0) ||
 		clipTest(x,>=,L3_RESOLUTION_X) ||
 		clipTest(y,<,0) ||
-		clipTest(y,>,L3_RESOLUTION_Y) ||
-		sizeTest(x,L3_TRI_OVRFL) ||
-		sizeTest(y,L3_TRI_OVRFL) ||
-		sizeTest(z,L3_TRI_OVRFL));
+		clipTest(y,>,L3_RESOLUTION_Y);
 
 	#undef clipTest
 	#undef sizeTest

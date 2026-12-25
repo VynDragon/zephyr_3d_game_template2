@@ -3,6 +3,7 @@
 from PIL import Image
 
 MUL_UV = 1
+L3_VISIBLE_BILLBOARD = 1
 
 class FACE:
 	def __init__(self, vertice_indexes: tuple, uv: tuple, normals: tuple, material_index: int):
@@ -192,4 +193,49 @@ def write_model_object(file_out, name, model_name, backface, visible, solid_colo
 	file_out.write(".config.visible = " + visible + ",\n")
 	file_out.write(".solid_color = " + solid_color + ",\n")
 	file_out.write(".model = &" + model_name + ",\n")
+	file_out.write("};\n")
+
+def write_map(file_out, name, objects):
+	"""objects: content of the .json of the map"""
+	for index, obj in enumerate(objects):
+		if "transparency" in obj:
+			file_out.write("static const L3_Billboard " + name + "_billboard_" + str(index) + " = {\n")
+			file_out.write("\t.texture = &" + obj["visual_i"] + "_b_texture,\n")
+			file_out.write("\t.scale = 512,\n")
+			file_out.write("\t.transparency.transparency = " + str(obj["transparency"]) + ",\n")
+			file_out.write("\t.transparency.transparency_threshold = " + str(obj["transparency_threshold"]) + ",\n")
+			file_out.write("};\n")
+	file_out.write("static const Engine_Object " + name + "[] = {\n")
+	for index, obj in enumerate(objects):
+		file_out.write("\t{\n")
+		file_out.write("\t\t.visual.transform.scale.x = " + str(obj["transform"]["scale"]["x"]) + ",\n")
+		file_out.write("\t\t.visual.transform.scale.y = " + str(obj["transform"]["scale"]["y"]) + ",\n")
+		file_out.write("\t\t.visual.transform.scale.z = " + str(obj["transform"]["scale"]["z"]) + ",\n")
+		file_out.write("\t\t.visual.transform.scale.w = " + str(obj["transform"]["scale"]["w"]) + ",\n")
+		file_out.write("\t\t.visual.transform.translation.x = " + str(obj["transform"]["translation"]["x"]) + ",\n")
+		file_out.write("\t\t.visual.transform.translation.y = " + str(obj["transform"]["translation"]["y"]) + ",\n")
+		file_out.write("\t\t.visual.transform.translation.z = " + str(obj["transform"]["translation"]["z"]) + ",\n")
+		file_out.write("\t\t.visual.transform.translation.w = " + str(obj["transform"]["translation"]["w"]) + ",\n")
+		file_out.write("\t\t.visual.transform.rotation.x = " + str(obj["transform"]["rotation"]["x"]) + ",\n")
+		file_out.write("\t\t.visual.transform.rotation.y = " + str(obj["transform"]["rotation"]["y"]) + ",\n")
+		file_out.write("\t\t.visual.transform.rotation.z = " + str(obj["transform"]["rotation"]["z"]) + ",\n")
+		file_out.write("\t\t.visual.transform.rotation.w = " + str(obj["transform"]["rotation"]["w"]) + ",\n")
+		file_out.write("\t\t.visual.config.backfaceCulling = " + str(obj["backfaceCulling"]) + ",\n")
+		file_out.write("\t\t.visual.solid_color = " + str(obj["solid_color"]) + ",\n")
+		file_out.write("\t\t.visual.config.visible = " + str(obj["visible"]) + ",\n")
+		if "transparency" in obj:
+			file_out.write("\t\t.visual.billboard = &" + name + "_billboard_" + str(index) + ",\n")
+		elif obj["visible"] & L3_VISIBLE_BILLBOARD:
+			file_out.write("\t\t.visual.billboard = &" + str(obj["visual_i"]) + "_b_billboard,\n")
+		elif obj["visual_i"]:
+			file_out.write("\t\t.visual.model = &" + str(obj["visual_i"]) + ",\n")
+		file_out.write("\t\t.visual_type = " + str(obj["visual_type"]) + ",\n")
+		file_out.write("\t\t.view_range = " + str(obj["view_range"]) + ",\n")
+		if len(obj["collisions"]) > 0:
+			file_out.write("\t\t.collisions = &" + str(obj["collisions"]) + ",\n")
+		else:
+			file_out.write("\t\t.collisions = 0,\n")
+		file_out.write("\t\t.process = 0,\n")
+		file_out.write("\t\t.data = 0,\n")
+		file_out.write("\t},\n")
 	file_out.write("};\n")
