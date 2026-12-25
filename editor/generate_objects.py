@@ -93,8 +93,8 @@ def generate_model_header_notex(name, model_path, out_path):
 		    data_vertices_name + "_bounds", normals_name=data_normals_name)
 	file_out.close()
 
-def generate_billboard_header(tool_path, name, bill_path, out_path, width: int, height: int):
-	return os.system("python3 " + tool_path + " " + str(bill_path) + " " + str(out_path) + ".h" + " -n " + name + " " + str(width) + " " + str(height))
+def generate_billboard_header(tool_path, name, bill_path, out_path, width: int, height: int, transparency: int, transparency_threshold: int):
+	return os.system("python3 " + tool_path + " " + str(bill_path) + " " + str(out_path) + ".h" + " -n " + name + " " + str(width) + " " + str(height) + " -t " + str(transparency) + " -tt " + str(transparency_threshold))
 
 def generate_billboard(name, output_path, obj_name):
 	with open(output_path, "ta+") as file_out:
@@ -284,7 +284,8 @@ for conf_path in glob.glob(os.path.join(glob.escape(args.data_folder), "**/*.jso
 		if conf.get("billboard_path") != None:
 			print(conf_path)
 			bill_path = os.path.join(glob.escape(args.data_folder), conf["billboard_path"])
-			generate_billboard_header(os.path.join(args.tools_path, "texture2billboard.py"), conf_name_b, bill_path, conf_out_path, conf["width"], conf["height"])
+			generate_billboard_header(os.path.join(args.tools_path, "texture2billboard.py"), conf_name_b, bill_path, conf_out_path, conf["width"], conf["height"],
+						  conf.get("transparency", 0xff), conf.get("transparency_threshold", 0))
 			includes.append("#include \"" + str(conf_rel_out_path) + ".h\"\n")
 			generate_billboard(conf_name_b, conf_out_path_h, conf_name)
 			obj_names.append(conf_name)
