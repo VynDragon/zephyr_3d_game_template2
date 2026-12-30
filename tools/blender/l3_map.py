@@ -8,6 +8,8 @@ like in generate_objects.py. The .blend files the models were made in are not us
 - Billboards always face the camera in the engine, whatever their rotation here.
 - Decals are projected in their box along local Y, from the side showing the texture, on
 the models with Decals on.
+- The materials of the models show their solid color and light like the engine does, with
+the L3 lights and decals of the scene. The colors are exact with the Standard view transform.
 - Lights reach as far as their diamond, on the models with a LIGHTED_ light. The engine
 only looks at the center of each triangle, or its corners with LIGHTED_PIXEL: the diamond
 has to go over these to light a large triangle.
@@ -32,9 +34,9 @@ from math import pi
 from pathlib import Path
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 UNITS = 512
 
@@ -60,6 +62,13 @@ LIGHTS = {
 BILLBOARD_PIXEL = 1 / 16
 
 LIGHT_ITEMS = [(light, light, "") for light in LIGHTS]
+
+# Same values as in L3.c, to preview the lighting
+LIGHT_MIN = 0.25
+NORMAL_LIGHT = (0, 0.5, 0.5)
+MAX_LIGHTS = 8
+MAX_DECALS = 8
+DECAL_FACING_MIN = 1 / 8
 
 # Properties the previous export scripts set
 OLD_PROPERTIES = ("visual_type", "view_range", "backfaceCulling", "visible", "solid_color", "visual_i", "collisions")
@@ -110,20 +119,223 @@ def model_name(obj, models):
 	found = [name for name, config in models.items() if Path(config["model"]).stem == stem]
 	return found[0] if len(found) == 1 else None
 
+def update_light_mode(obj, scene):
+	"""The materials can not read an enum, nor the light of the scene: keep it as a number"""
+	light = scene.l3_light if obj.l3_light == "SCENE" else obj.l3_light
+	obj["l3_light_mode"] = list(LIGHTS).index(light)
+	obj.update_tag()
+
+def update_object_light(obj, context):
+	update_light_mode(obj, context.scene)
+
+def update_scene_light(scene, context):
+	for obj in scene.objects:
+		if object_kind(obj) == "MODEL":
+			update_light_mode(obj, scene)
+
+def object_attribute(nodes, name):
+	node = nodes.new("ShaderNodeAttribute")
+	node.attribute_type = "OBJECT"
+	node.attribute_name = name
+	return node.outputs["Fac"]
+
+def connect(tree, value, socket):
+	if isinstance(value, bpy.types.NodeSocket):
+		tree.links.new(value, socket)
+	else:
+		socket.default_value = value
+
+def math_node(tree, operation, *values):
+	node = tree.nodes.new("ShaderNodeMath")
+	node.operation = operation
+	for value, socket in zip(values, node.inputs):
+		connect(tree, value, socket)
+	return node.outputs[0]
+
+def vector_node(tree, operation, *values):
+	node = tree.nodes.new("ShaderNodeVectorMath")
+	node.operation = operation
+	for value, socket in zip(values, node.inputs):
+		connect(tree, value, socket)
+	return node.outputs["Value" if operation == "DOT_PRODUCT" else "Vector"]
+
+def gamma_node(tree, color, gamma):
+	node = tree.nodes.new("ShaderNodeGamma")
+	node.inputs["Gamma"].default_value = gamma
+	tree.links.new(color, node.inputs["Color"])
+	return node.outputs["Color"]
+
+def driven_value(tree, source, path):
+	"""Follows a property of an object or mesh"""
+	node = tree.nodes.new("ShaderNodeValue")
+	driver = node.outputs[0].driver_add("default_value").driver
+	driver.type = "SUM"
+	variable = driver.variables.new()
+	variable.targets[0].id_type = source.id_type
+	variable.targets[0].id = source
+	variable.targets[0].data_path = path
+	return node.outputs[0]
+
+def light_nodes(tree, light, normal):
+	"""How much a L3 light multiplies the color, follows the light when it is moved, scaled or changed"""
+	position = tree.nodes.new("ShaderNodeTexCoord")
+	position.object = light
+	offset = position.outputs["Object"]
+	# The size of the light is 1 here, and the distance the sum of the three axes
+	distance = vector_node(tree, "DOT_PRODUCT", vector_node(tree, "ABSOLUTE", offset), (1, 1, 1))
+	power = math_node(tree, "MAXIMUM", math_node(tree, "SUBTRACT", 1, math_node(tree, "MULTIPLY", distance, distance)), 0)
+	facing = vector_node(tree, "DOT_PRODUCT", normal, vector_node(tree, "NORMALIZE", vector_node(tree, "MULTIPLY", offset, (-1, -1, -1))))
+	angle = math_node(tree, "MULTIPLY", math_node(tree, "GREATER_THAN", facing, 0), math_node(tree, "MAXIMUM", facing, power))
+	lit = math_node(tree, "MULTIPLY", math_node(tree, "MULTIPLY", power, math_node(tree, "MAXIMUM", angle, LIGHT_MIN)), 2)
+	return math_node(tree, "MULTIPLY", lit, math_node(tree, "DIVIDE", driven_value(tree, light, "l3_solid_color"), 256))
+
+def decal_nodes(tree, decal, image, normal, color):
+	"""Color with a decal drawn over it, follows the decal when it is moved or changed"""
+	position = tree.nodes.new("ShaderNodeTexCoord")
+	position.object = decal
+	# The box goes from -0.5 to 0.5
+	offset = position.outputs["Object"]
+	split = tree.nodes.new("ShaderNodeSeparateXYZ")
+	tree.links.new(vector_node(tree, "ABSOLUTE", offset), split.inputs[0])
+	drawn = object_attribute(tree.nodes, "l3_decals")
+	for axis in range(3):
+		drawn = math_node(tree, "MULTIPLY", drawn, math_node(tree, "LESS_THAN", split.outputs[axis], 0.5))
+	# Only on what faces the side with the texture: the box projects along its Y axis
+	direction = tree.nodes.new("ShaderNodeCombineXYZ")
+	for axis in range(3):
+		tree.links.new(driven_value(tree, decal, "matrix_world[1][{}]".format(axis)), direction.inputs[axis])
+	facing = vector_node(tree, "DOT_PRODUCT", normal, vector_node(tree, "NORMALIZE", direction.outputs[0]))
+	drawn = math_node(tree, "MULTIPLY", drawn, math_node(tree, "LESS_THAN", facing, -DECAL_FACING_MIN))
+
+	swap = tree.nodes.new("ShaderNodeSeparateXYZ")
+	tree.links.new(vector_node(tree, "ADD", offset, (0.5, 0.5, 0.5)), swap.inputs[0])
+	uv = tree.nodes.new("ShaderNodeCombineXYZ")
+	tree.links.new(swap.outputs["X"], uv.inputs["X"])
+	tree.links.new(swap.outputs["Z"], uv.inputs["Y"])
+	texture = tree.nodes.new("ShaderNodeTexImage")
+	texture.image = image
+	texture.interpolation = "Closest"
+	texture.extension = "EXTEND"
+	tree.links.new(uv.outputs[0], texture.inputs["Vector"])
+	texel = gamma_node(tree, texture.outputs["Color"], 1 / 2.2)
+
+	values = []
+	for name in ("l3_transparency", "l3_transparency_threshold"):
+		mix = tree.nodes.new("ShaderNodeMapRange")
+		tree.links.new(driven_value(tree, decal, "l3_own_transparency"), mix.inputs["Value"])
+		tree.links.new(driven_value(tree, decal.data, '["{}_json"]'.format(name)), mix.inputs["To Min"])
+		tree.links.new(driven_value(tree, decal, name), mix.inputs["To Max"])
+		values.append(math_node(tree, "DIVIDE", mix.outputs["Result"], 255))
+	drawn = math_node(tree, "MULTIPLY", drawn, math_node(tree, "GREATER_THAN", texel, values[1]))
+	blend = tree.nodes.new("ShaderNodeMix")
+	blend.data_type = "RGBA"
+	tree.links.new(math_node(tree, "MULTIPLY", drawn, values[0]), blend.inputs[0])
+	tree.links.new(color, blend.inputs[6])
+	tree.links.new(texel, blend.inputs[7])
+	return blend.outputs[2]
+
+def decal_image(decal):
+	for material in decal.data.materials:
+		if material is not None:
+			for node in material.node_tree.nodes:
+				if node.type == "TEX_IMAGE" and node.image is not None:
+					return node.image
+	return None
+
+def exported_objects(kind):
+	"""In the order of the map. Not the ones of a collection unticked in the outliner"""
+	view_layer = bpy.context.view_layer
+	view_layer.update()
+	return sorted([obj for obj in view_layer.objects if object_kind(obj) == kind and obj.l3_export],
+		      key=lambda obj: obj.name)
+
+def update_shading():
+	"""Node group doing what zephyr_putpixel does with the decals and light of a model"""
+	tree = bpy.data.node_groups.get("L3 shading")
+	if tree is None:
+		tree = bpy.data.node_groups.new("L3 shading", "ShaderNodeTree")
+		tree.interface.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
+		tree.interface.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+	tree.animation_data_clear()
+	tree.nodes.clear()
+	# See store_normals
+	object_normal = tree.nodes.new("ShaderNodeAttribute")
+	object_normal.attribute_type = "GEOMETRY"
+	object_normal.attribute_name = "l3_normal"
+	# In world space. Not made from the above: the Vector Transform node does not always work
+	normal = tree.nodes.new("ShaderNodeNewGeometry").outputs["True Normal"]
+	diff = math_node(tree, "DIVIDE", vector_node(tree, "DOT_PRODUCT", object_normal.outputs["Vector"], (1, 1, 1)), 3)
+	normal_vector = tree.nodes.new("ShaderNodeCombineXYZ")
+	for axis, engine_axis in enumerate((0, 2, 1)):
+		tree.links.new(driven_value(tree, bpy.context.scene, "l3_normallight[{}]".format(engine_axis)), normal_vector.inputs[axis])
+	normal_dot = vector_node(tree, "DOT_PRODUCT", normal, vector_node(tree, "NORMALIZE", normal_vector.outputs[0]))
+	normal_light = math_node(tree, "MINIMUM", math_node(tree, "MAXIMUM", normal_dot, -3 / 8), 2 / 6)
+	depth = tree.nodes.new("ShaderNodeCameraData").outputs["View Z Depth"]
+	far = math_node(tree, "DIVIDE", 64, math_node(tree, "SQRT", math_node(tree, "MULTIPLY", depth, UNITS)))
+	lights = LIGHT_MIN
+	for light in exported_objects("LIGHT")[:MAX_LIGHTS]:
+		lights = math_node(tree, "MAXIMUM", light_nodes(tree, light, normal), lights)
+	multipliers = {
+		"LIGHTED_PIXEL": lights,
+		"LIGHTED_TRIANGLE": lights,
+		"NORMALDIFF": math_node(tree, "ADD", 4 / 6, math_node(tree, "MULTIPLY", diff, 2 / 6)),
+		"NORMALLIGHT": math_node(tree, "ADD", 4 / 6, normal_light),
+		"DISTANCELIGHT": math_node(tree, "MINIMUM", far, 1),
+	}
+	# The others leave the color as it is
+	mode = object_attribute(tree.nodes, "l3_light_mode")
+	multiplier = 1
+	for light, value in multipliers.items():
+		selected = math_node(tree, "COMPARE", mode, list(LIGHTS).index(light), 0.1)
+		multiplier = math_node(tree, "ADD", multiplier, math_node(tree, "MULTIPLY", selected, math_node(tree, "SUBTRACT", value, 1)))
+
+	# The engine works with the values of the image files, close to a gamma of 2.2
+	color = gamma_node(tree, tree.nodes.new("NodeGroupInput").outputs["Color"], 1 / 2.2)
+	for decal in exported_objects("DECAL")[:MAX_DECALS]:
+		image = decal_image(decal)
+		if image is not None:
+			color = decal_nodes(tree, decal, image, normal, color)
+	scaled = tree.nodes.new("ShaderNodeVectorMath")
+	scaled.operation = "SCALE"
+	tree.links.new(color, scaled.inputs[0])
+	tree.links.new(multiplier, scaled.inputs["Scale"])
+	color = gamma_node(tree, vector_node(tree, "MINIMUM", scaled.outputs["Vector"], (1, 1, 1)), 2.2)
+	tree.links.new(color, tree.nodes.new("NodeGroupOutput").inputs["Color"])
+	return tree
+
 def get_material(data, texture):
-	name = "L3 " + (texture or "no texture")
+	"""An existing material is never changed, only the L3 shading group in it is"""
+	name = "L3 model " + (texture or "solid color")
 	material = bpy.data.materials.get(name)
 	if material is not None:
 		return material
 	material = bpy.data.materials.new(name)
+	tree = material.node_tree
+	tree.nodes.clear()
 	if texture:
 		config = json.loads((data / Path(texture).with_suffix(".json")).read_text())
-		nodes = material.node_tree.nodes
-		image_node = nodes.new("ShaderNodeTexImage")
+		image_node = tree.nodes.new("ShaderNodeTexImage")
 		image_node.image = bpy.data.images.load(str(data / config["texture_path"]), check_existing=True)
-		shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
-		material.node_tree.links.new(image_node.outputs["Color"], shader.inputs["Base Color"])
+		color = image_node.outputs["Color"]
+	else:
+		solid_color = math_node(tree, "DIVIDE", object_attribute(tree.nodes, "l3_solid_color"), 255)
+		color = gamma_node(tree, solid_color, 2.2)
+	shading = tree.nodes.new("ShaderNodeGroup")
+	shading.node_tree = bpy.data.node_groups.get("L3 shading") or update_shading()
+	emission = tree.nodes.new("ShaderNodeEmission")
+	output = tree.nodes.new("ShaderNodeOutputMaterial")
+	tree.links.new(color, shading.inputs["Color"])
+	tree.links.new(shading.outputs["Color"], emission.inputs["Color"])
+	tree.links.new(emission.outputs[0], output.inputs["Surface"])
 	return material
+
+def store_normals(mesh, textured):
+	"""Keep the normal generate_objects.py gives to each face, for the materials"""
+	attribute = mesh.attributes.new("l3_normal", "FLOAT_VECTOR", "FACE")
+	for polygon in mesh.polygons:
+		normals = [mesh.corner_normals[corner].vector for corner in polygon.loop_indices]
+		normal = normals[0] if textured else sum(normals, Vector()) / len(normals)
+		attribute.data[polygon.index].vector = normal
 
 def load_mesh(data, name, config):
 	"""Mesh made from the .obj of a model, with the textures its .json gives"""
@@ -137,11 +349,17 @@ def load_mesh(data, name, config):
 	bpy.data.objects.remove(imported[0])
 
 	textures = model_textures(config)
+	store_normals(mesh, len(textures) > 0)
 	if textures:
 		if len(textures) != len(mesh.materials):
 			raise Exception("{}: {} textures for {} materials".format(name, len(textures), len(mesh.materials)))
 		for index, texture in enumerate(textures):
 			mesh.materials[index] = get_material(data, texture)
+	else:
+		mesh.materials.clear()
+		mesh.materials.append(get_material(data, ""))
+		for polygon in mesh.polygons:
+			polygon.material_index = 0
 	for material in set(bpy.data.materials) - old_materials:
 		if material.users == 0:
 			bpy.data.materials.remove(material)
@@ -239,6 +457,7 @@ def add_billboard(scene, data, name, is_decal):
 	mesh = get_billboard_mesh(data, name, read_billboards(data)[name], is_decal)
 	obj = add_object(scene, mesh.name, mesh)
 	obj.show_wire = is_decal
+	update_shading()
 
 def add_light(scene, data):
 	mesh = next((mesh for mesh in bpy.data.meshes if "l3_light" in mesh), None)
@@ -252,6 +471,7 @@ def add_light(scene, data):
 	obj = add_object(scene, mesh.name, mesh)
 	obj.lock_rotation = (True, True, True)
 	obj.l3_solid_color = 255
+	update_shading()
 
 def take_old_properties(obj):
 	if "visual_i" in obj:
@@ -286,6 +506,8 @@ def update_models(scene, data):
 		name = mesh.get("l3_billboard") or mesh.get("l3_decal")
 		if name in billboards:
 			update_billboard_mesh(mesh, data, name, billboards[name], "l3_decal" in mesh)
+	update_scene_light(scene, None)
+	update_shading()
 	for obj in selected:
 		obj.select_set(True)
 	return len(meshes)
@@ -302,6 +524,7 @@ def add_object(scene, name, mesh):
 	obj.location = scene.cursor.location
 	obj.select_set(True)
 	bpy.context.view_layer.objects.active = obj
+	update_light_mode(obj, scene)
 	return obj
 
 def add_model(scene, data, name):
@@ -330,8 +553,10 @@ def add_all(scene, data):
 			left = min(corner.x for corner in corners[mesh])
 			right = max(corner.x for corner in corners[mesh])
 			obj.location = (x - left, y, scene.cursor.location.z)
+			update_light_mode(obj, scene)
 			x += right - left + 1
 		y += max(corner.y for mesh in meshes for corner in corners[mesh]) + 1
+	update_shading()
 	return len(collection.objects)
 
 def export_transform(matrix):
@@ -531,6 +756,7 @@ class L3_PT_map(bpy.types.Panel):
 		layout = self.layout
 		layout.prop(context.scene, "l3_data_path")
 		layout.prop(context.scene, "l3_light")
+		layout.prop(context.scene, "l3_normallight")
 		layout.operator(L3_OT_add_model.bl_idname)
 		layout.operator(L3_OT_add_billboard.bl_idname)
 		layout.operator(L3_OT_add_decal.bl_idname)
@@ -548,7 +774,7 @@ class L3_PT_map(bpy.types.Panel):
 
 OBJECT_PROPERTIES = {
 	"l3_export": BoolProperty(name="Export", default=True),
-	"l3_light": EnumProperty(name="Light", items=[("SCENE", "Same as scene", "")] + LIGHT_ITEMS),
+	"l3_light": EnumProperty(name="Light", items=[("SCENE", "Same as scene", "")] + LIGHT_ITEMS, update=update_object_light),
 	"l3_decals": BoolProperty(name="Decals"),
 	"l3_solid_color": IntProperty(name="Solid color", default=128, min=0, max=255),
 	"l3_culling": EnumProperty(name="Culling", items=[("0", "None", ""), ("1", "Clockwise", ""), ("2", "Counter clockwise", "")], default="2"),
@@ -568,7 +794,9 @@ KIND_PROPERTIES = {
 }
 SCENE_PROPERTIES = {
 	"l3_data_path": StringProperty(name="Data", subtype="DIR_PATH", default="//../../../data"),
-	"l3_light": EnumProperty(name="Light", items=LIGHT_ITEMS),
+	"l3_light": EnumProperty(name="Light", items=LIGHT_ITEMS, update=update_scene_light),
+	"l3_normallight": FloatVectorProperty(name="Normal light", subtype="XYZ", default=NORMAL_LIGHT,
+		description="Direction to the light of NORMALLIGHT, as given to L3_normallight_vector in units of L3_F: Y is up. Only for the preview, it is not in the map"),
 }
 CLASSES = (L3_OT_add_model, L3_OT_add_billboard, L3_OT_add_decal, L3_OT_add_light, L3_OT_add_all,
 	   L3_OT_update_models, L3_OT_export_map, L3_PT_map)
