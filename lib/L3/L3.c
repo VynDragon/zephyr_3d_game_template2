@@ -21,6 +21,9 @@ LOG_MODULE_REGISTER(L3);
 #define L3_HALF_RESOLUTION_X (L3_RESOLUTION_X >> 1)
 #define L3_HALF_RESOLUTION_Y (L3_RESOLUTION_Y >> 1)
 
+/* Half of what L3_ScreenCoord holds, for the difference of two coordinates to fit too */
+#define L3_SCREEN_COORD_MAX	(INT16_MAX / 2)
+
 #define L3_PROJECTION_PLANE_HEIGHT\
 	((L3_RESOLUTION_Y * L3_F * 2) / L3_RESOLUTION_X)
 
@@ -1645,13 +1648,16 @@ static inline void L3_mapProjectionPlaneToScreen(
 	L3_ScreenCoord *screenX,
 	L3_ScreenCoord *screenY)
 {
-	*screenX =
+	/* Far to the side of the camera this does not fit in L3_ScreenCoord */
+	*screenX = L3_clamp(
 		L3_HALF_RESOLUTION_X +
-		(point.x * L3_HALF_RESOLUTION_X) / L3_F;
+		(point.x * L3_HALF_RESOLUTION_X) / L3_F,
+		-L3_SCREEN_COORD_MAX, L3_SCREEN_COORD_MAX);
 
-	*screenY =
+	*screenY = L3_clamp(
 		L3_HALF_RESOLUTION_Y -
-		(point.y * L3_HALF_RESOLUTION_X) / L3_F;
+		(point.y * L3_HALF_RESOLUTION_X) / L3_F,
+		-L3_SCREEN_COORD_MAX, L3_SCREEN_COORD_MAX);
 }
 
 L3_PERFORMANCE_FUNCTION
@@ -2354,11 +2360,8 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 							_L3_triangleRemapBarycentrics[2].y,
 							p.barycentric);
 
-						newBarycentric[2] = L3_interpolateBarycentric(
-							_L3_triangleRemapBarycentrics[0].z,
-							_L3_triangleRemapBarycentrics[1].z,
-							_L3_triangleRemapBarycentrics[2].z,
-							p.barycentric);
+						/* The sum must be exact: what is missing gets multiplied by the UVs */
+						newBarycentric[2] = L3_F - newBarycentric[0] - newBarycentric[1];
 
 						p.barycentric[0] = newBarycentric[0];
 						p.barycentric[1] = newBarycentric[1];
@@ -2722,11 +2725,10 @@ void _L3_projectTriangle(
 	if (beI != 0) {\
 		beI->x = (beI->x * ratio) / L3_F;\
 		beI->y = (beI->y * ratio) / L3_F;\
-		beI->z = (beI->z * ratio) / L3_F;\
 		ratio = L3_F - ratio;\
 		beI->x += (beB->x * ratio) / L3_F;\
 		beI->y += (beB->y * ratio) / L3_F;\
-		beI->z += (beB->z * ratio) / L3_F; }
+		beI->z = L3_F - beI->x - beI->y; }
 
 	if (infront == 2)
 	{
@@ -3014,7 +3016,7 @@ bool _L3_cachedTriangleIsVisible(const L3_CachedVertex *v0, const L3_CachedVerte
 		clipTest(x,<,0) ||
 		clipTest(x,>=,L3_RESOLUTION_X) ||
 		clipTest(y,<,0) ||
-		clipTest(y,>,L3_RESOLUTION_Y);
+		clipTest(y,>,L3_RESOLUTION_Y));
 
 	#undef clipTest
 	#undef sizeTest
