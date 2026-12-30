@@ -179,7 +179,7 @@ for conf_path in glob.glob(os.path.join(glob.escape(args.data_folder), "**/*.jso
 			image_out_path = str(image_rel_path.parent.joinpath(image_rel_path.stem))
 			tex = load_texture(image_path, conf["width"], conf["height"])
 			with open(conf_out_path_h, "tx") as file_out:
-				write_texture(file_out, conf_name, tex, conf["width"], conf["height"])
+				write_texture(file_out, conf_name, tex, conf["width"], conf["height"], conf.get("far_shift", 2))
 			textures.append((conf_name, conf["width"], conf["height"]))
 			includes.append("#include \"" + str(conf_rel_out_path) + ".h\"\n")
 

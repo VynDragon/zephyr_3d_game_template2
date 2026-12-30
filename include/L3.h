@@ -40,7 +40,15 @@ static k_timepoint_t inline L3_FPS_TIMEPOINT(uint64_t fps)
 #pragma GCC pop_options
 
 
-#define L3_FAR_DEPTH				(L3_RESOLUTION_X * L3_F / 6)
+#define L3_FAR_DEPTH				(L3_RESOLUTION_X * L3_F / 1)
+/* Triangles starting from here use the reduced copy of their texture, if it has one */
+#define L3_FAR_TEXTURE_DEPTH			(L3_FAR_DEPTH / 8)
+/* From here they fade to its average color, reached at L3_FAR_DEPTH */
+#define L3_FAR_FADE_DEPTH			(L3_FAR_DEPTH / 4)
+/* Fraction bits of textureWeight: 1 << L3_TEXTURE_WEIGHT_SHIFT is the texture alone, 0 the
+ * average color alone
+ */
+#define L3_TEXTURE_WEIGHT_SHIFT			8
 
 #define L3_MAX_OBJECTS	0x2FF
 #define L3_MAX_LIGHTS	0x8
@@ -555,6 +563,13 @@ typedef struct
 	const L3_COLORTYPE *data;
 	const L3_Unit width;
 	const L3_Unit height;
+	/* Optional copy for far pixels, both sides halved far_shift times. NULL if none,
+	 * far_color is then not used either
+	 */
+	const L3_COLORTYPE *far_data;
+	const uint8_t far_shift;
+	/* Average color */
+	const L3_COLORTYPE far_color;
 } L3_Texture;
 
 /** Three scalars that can be used by name or, to loop over the axes, by index. */
@@ -688,7 +703,13 @@ typedef struct
 	/* Per-triangle texture cache, kept next to the fields the pixel function reads */
 	const L3_Texture	*texture;
 	const L3_Unit		*uvs;
-	L3_COLORTYPE		farColor;
+	/* What is read from the texture: all of it or its reduced copy */
+	const L3_COLORTYPE	*textureData;
+	uint8_t			textureShift;
+	/* Weight of the texture over the color, out of 1 << L3_TEXTURE_WEIGHT_SHIFT */
+	uint16_t		textureWeight;
+	/* Without texture, or that it fades to */
+	L3_COLORTYPE		color;
 #ifdef CONFIG_L3_DECALS
 	/* Decals on the triangle */
 	const L3_DecalFrame	*decals[L3_MAX_TRIANGLE_DECALS];

@@ -3622,32 +3622,28 @@ L3_PERFORMANCE_FUNCTION
 inline void zephyr_putpixel(L3_PixelInfo *p)
 {
 	float depthmul = 1.0;
-	L3_COLORTYPE color = p->triangle->object->solid_color;
+	L3_COLORTYPE color = p->triangle->color;
 	L3_COLORTYPE restore_color;
-	bool far = false;
 
 	if (unlikely(0 > p->x && L3_RESOLUTION_X <= p->x && 0 > p->y && L3_RESOLUTION_Y <= p->y)) return;
-	if (p->depth > L3_RESOLUTION_X * L3_F / 6) {
-		far = true;
-	}
 
 	if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_MODEL_TEXTURED) {
-		const L3_Model3D *model = p->triangle->object->model;
-		const L3_Index tex_index = model->triangleTextureIndex[p->triangle->triangleIndex];
-		const L3_Texture *tex = model->triangleTextures[tex_index];
+		const L3_Texture *tex = p->triangle->texture;
+		const uint8_t shift = p->triangle->textureShift;
+		const L3_Unit *uvs = p->triangle->uvs;
+		const L3_Unit u = abs(L3_interpolateBarycentric(uvs[0], uvs[2], uvs[4],
+								p->barycentric)) % tex->width;
+		const L3_Unit v = abs(L3_interpolateBarycentric(uvs[1], uvs[3], uvs[5],
+								p->barycentric)) % tex->height;
+		const L3_Unit texel = p->triangle->textureData[(u >> shift) +
+							       (v >> shift) * (tex->width >> shift)];
 
-		if (tex != NULL) {
-			if (far) {
-				color = p->triangle->farColor;
-			} else {
-				const L3_Unit *uvs = p->triangle->uvs;
-				const L3_Unit u = abs(L3_interpolateBarycentric(uvs[0], uvs[2], uvs[4],
-										p->barycentric)) % tex->width;
-				const L3_Unit v = abs(L3_interpolateBarycentric(uvs[1], uvs[3], uvs[5],
-										p->barycentric)) % tex->height;
-
-				color = tex->data[u + v * tex->width];
-			}
+		/* Same for the whole triangle, only the fading ones need the blend */
+		if (p->triangle->textureWeight == 1 << L3_TEXTURE_WEIGHT_SHIFT) {
+			color = texel;
+		} else {
+			color += ((texel - color) * p->triangle->textureWeight) >>
+				 L3_TEXTURE_WEIGHT_SHIFT;
 		}
 	}
 #ifdef CONFIG_L3_DECALS
@@ -3673,7 +3669,7 @@ inline void zephyr_putpixel(L3_PixelInfo *p)
 			color = (4*color)/6 + ((L3_Unit)((2*color)/6) * triangleNormalDot) / L3_F;
 		}
 		if (p->triangle->object->config.visible & L3_VISIBLE_LIGHTED) {
-			if (has_light && !far) {
+			if (has_light && p->depth <= L3_FAR_DEPTH) {
 				L3_Unit x;
 				L3_Unit y;
 				L3_COLORTYPE c;
@@ -3776,27 +3772,44 @@ int zephyr_drawtriangle_screen(L3_TriangleInfo *triangleInfos, L3_Vec4 normalLig
 #undef point2
 
 	triangleInfos->texture = NULL;
+	triangleInfos->color = triangleInfos->object->solid_color;
 	if (L3_zephyr_putpixel_current_render_mode & L3_VISIBLE_MODEL_TEXTURED) {
 		const L3_Model3D *model = triangleInfos->object->model;
 		const L3_Texture *tex = model->triangleTextures[
 			model->triangleTextureIndex[triangleInfos->triangleIndex]];
+		const L3_Unit *uvs = &model->triangleUVs[triangleInfos->triangleIndex * 6];
+		const L3_Vec4 *pts = triangleInfos->trianglePoints_screen.all;
+		const uint8_t cnt = (_L3_projectedTriangleState == 2) ? 6 : 3;
+		L3_Unit depth = pts[0].z;
+
+		/* The nearest point decides for the whole triangle */
+		for (uint8_t point = 1; point < cnt; point++) {
+			depth = L3_min(depth, pts[point].z);
+		}
 
 		triangleInfos->texture = tex;
-		if (tex != NULL) {
-			const L3_Unit *uvs = &model->triangleUVs[triangleInfos->triangleIndex * 6];
-			const L3_Vec4 *pts = triangleInfos->trianglePoints_screen.all;
-			const uint8_t cnt = (_L3_projectedTriangleState == 2) ? 6 : 3;
-			bool has_far = false;
-
-			for (uint8_t k = 0; k < cnt; k++) {
-				has_far |= pts[k].z > L3_FAR_DEPTH;
-			}
-
-			triangleInfos->uvs = uvs;
-			if (has_far) {
-				/* Far pixels are flat: one wrapped lookup per triangle */
-				triangleInfos->farColor = tex->data[abs(uvs[0]) % tex->width +
-					(abs(uvs[1]) % tex->height) * tex->width];
+		triangleInfos->uvs = uvs;
+		if (tex == NULL) {
+			L3_zephyr_putpixel_current_render_mode &= ~L3_VISIBLE_MODEL_TEXTURED;
+		} else if (depth > L3_FAR_DEPTH) {
+			/* Flat: the pixels do not read the texture */
+			L3_zephyr_putpixel_current_render_mode &= ~L3_VISIBLE_MODEL_TEXTURED;
+			triangleInfos->color = tex->far_data != NULL ? tex->far_color :
+				tex->data[abs(uvs[0]) % tex->width +
+					  (abs(uvs[1]) % tex->height) * tex->width];
+		} else {
+			triangleInfos->textureData = tex->data;
+			triangleInfos->textureShift = 0;
+			triangleInfos->textureWeight = 1 << L3_TEXTURE_WEIGHT_SHIFT;
+			if (tex->far_data != NULL && depth > L3_FAR_TEXTURE_DEPTH) {
+				triangleInfos->textureData = tex->far_data;
+				triangleInfos->textureShift = tex->far_shift;
+				triangleInfos->color = tex->far_color;
+				if (depth > L3_FAR_FADE_DEPTH) {
+					triangleInfos->textureWeight =
+						((L3_FAR_DEPTH - depth) << L3_TEXTURE_WEIGHT_SHIFT) /
+						(L3_FAR_DEPTH - L3_FAR_FADE_DEPTH);
+				}
 			}
 		}
 	}

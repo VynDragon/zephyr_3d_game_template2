@@ -73,12 +73,23 @@ def write_texture_data(file_out, data_name, tex, width, height):
 		file_out.write(str(p) + ",")
 	file_out.write("};\n")
 
-def write_texture(file_out, name, tex, width, height):
+def write_texture(file_out, name, tex, width, height, far_shift=None):
+	"""far_shift: halvings of the copy used for far pixels, 0 to use the full one, None for no far data"""
 	write_texture_data(file_out, name + "_data", tex, width, height)
+	if far_shift:
+		while width % (1 << far_shift) or height % (1 << far_shift):
+			far_shift -= 1
+	if far_shift:
+		write_texture_data(file_out, name + "_far_data", tex.reduce(1 << far_shift), width >> far_shift, height >> far_shift)
 	file_out.write("static const L3_Texture " + name + "= {\n")
 	file_out.write(".width = " + str(width) + ",\n")
 	file_out.write(".height = " + str(height) + ",\n")
 	file_out.write(".data = " + name + "_data,\n")
+	if far_shift is not None:
+		pixels = list(tex.getdata())
+		file_out.write(".far_data = " + name + ("_far_data" if far_shift else "_data") + ",\n")
+		file_out.write(".far_shift = " + str(far_shift) + ",\n")
+		file_out.write(".far_color = " + str(round(sum(pixels) / len(pixels))) + ",\n")
 	file_out.write("};\n")
 
 def write_bounds(file_out, vertices_name, vertices, scale, z_mul=1):

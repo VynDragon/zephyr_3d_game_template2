@@ -189,4 +189,10 @@ config L3_BOUNDS_CACHE_LOCATION
 	string "Relocate L3 bounds cache to string region if defined"
 	default "BAD_REGION"
 
+configdefault FPU
+	default y if CPU_HAS_FPU
+
+configdefault FPU_SHARING
+	default y if FPU
+
 endif
