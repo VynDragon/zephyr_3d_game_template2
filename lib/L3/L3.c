@@ -1846,6 +1846,23 @@ void L3_newFrame(void)
 	L3_stencilBufferClear();
 }
 
+#if L3_PERSPECTIVE_CORRECTION == 3
+/* Depth and barycentrics of a pixel of a row, scaled for L3_FastLerpState. Takes the values
+ * divided by z, which are linear on the row: at its left end (0 for b0) and their steps.
+ */
+static inline void L3_pcValuesAt(float recipZ, float recipZStep, float b0OverZStep,
+				 float b1OverZ, float b1OverZStep, L3_Unit pixel,
+				 L3_Unit *depth, L3_Unit *b0, L3_Unit *b1)
+{
+	/* The only division */
+	const float depthScaled = (1 << L3_FAST_LERP_QUALITY) / (recipZ + recipZStep * pixel);
+
+	*depth = depthScaled;
+	*b0 = b0OverZStep * pixel * depthScaled * L3_F;
+	*b1 = (b1OverZ + b1OverZStep * pixel) * depthScaled * L3_F;
+}
+#endif
+
 L3_PERFORMANCE_FUNCTION
 void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 {
@@ -2044,13 +2061,20 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 	#elif L3_PERSPECTIVE_CORRECTION == 2
 		#define Z_RECIP_NUMERATOR\
 			(L3_F * L3_F)
+	#elif L3_PERSPECTIVE_CORRECTION == 3
+		#define Z_RECIP_NUMERATOR\
+			1.0f
 	#endif
 	/* ^ This numerator is a number by which we divide values for the
 		reciprocals. For PC == 2 it has to be lower because linear interpolation
 		scaling would make it overflow -- this results in lower depth precision
 		in bigger distance for PC == 2. */
 
+	#if L3_PERSPECTIVE_CORRECTION == 3
+	float
+	#else
 	L3_Unit
+	#endif
 		tPointRecipZ, lPointRecipZ, rPointRecipZ, /* Reciprocals of the depth of
 																								each triangle point. */
 		lRecip0, lRecip1, rRecip0, rRecip1;       /* Helper variables for swapping
@@ -2123,7 +2147,15 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 #if !L3_FLAT
 			L3_Unit rowLength = L3_nonZero(rX - lX - 1); // prevent zero div
 
-	#if L3_PERSPECTIVE_CORRECTION
+	#if L3_PERSPECTIVE_CORRECTION == 3
+			const float sideScale = 1.0f / (L3_F << L3_FAST_LERP_QUALITY);
+			const float lT = lSideFLS.valueScaled * sideScale;
+			const float rT = rSideFLS.valueScaled * sideScale;
+			const float lOverZ = lRecip1 * lT;
+			const float lRecipZ = lRecip0 + (lRecip1 - lRecip0) * lT;
+			const float rOverZ = rRecip1 * rT;
+			const float rRecipZ = rRecip0 + (rRecip1 - rRecip0) * rT;
+	#elif L3_PERSPECTIVE_CORRECTION
 			L3_Unit lOverZ, lRecipZ, rOverZ, rRecipZ, lT, rT;
 
 			lT = L3_getFastLerpValue(lSideFLS);
@@ -2178,7 +2210,7 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 																							loop */
 #endif
 
-#if L3_PERSPECTIVE_CORRECTION == 2
+#if L3_PERSPECTIVE_CORRECTION >= 2
 			L3_FastLerpState
 				depthPC, // interpolates depth between row segments
 				b0PC,    // interpolates barycentric0 between row segments
@@ -2188,6 +2220,22 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 					of L3_PC_APPROX_LENGTH length). After each row segment perspective
 					correction is recomputed. */
 
+	#if L3_PERSPECTIVE_CORRECTION == 3
+			/* Steps for one pixel of the values divided by z, linear on the row */
+			float recipZStep = 0.0f, b0OverZStep = 0.0f, b1OverZStep = 0.0f;
+
+			/* Only when there is something to draw: z is not valid outside of the triangle */
+			if (lXClipped < rXClipped)
+			{
+				const float rowRecip = 1.0f / rowLength;
+
+				recipZStep = (rRecipZ - lRecipZ) * rowRecip;
+				b0OverZStep = rOverZ * rowRecip;
+				b1OverZStep = -lOverZ * rowRecip;
+				L3_pcValuesAt(lRecipZ, recipZStep, b0OverZStep, lOverZ, b1OverZStep, i,
+					&depthPC.valueScaled, &b0PC.valueScaled, &b1PC.valueScaled);
+			}
+	#else
 			depthPC.valueScaled =
 				(Z_RECIP_NUMERATOR /
 				L3_nonZero(L3_interpolate(lRecipZ,rRecipZ,i,rowLength)))
@@ -2204,6 +2252,8 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 						(lOverZ - L3_interpolateFrom0(lOverZ,i,rowLength))
 						* depthPC.valueScaled
 					) / (Z_RECIP_NUMERATOR / L3_F);
+
+	#endif
 
 			int8_t rowCount = L3_PC_APPROX_LENGTH;
 #endif
@@ -2227,13 +2277,26 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 	#if L3_PERSPECTIVE_CORRECTION == 1
 				p.depth = Z_RECIP_NUMERATOR /
 					L3_nonZero(L3_interpolate(lRecipZ,rRecipZ,i,rowLength));
-	#elif L3_PERSPECTIVE_CORRECTION == 2
+	#elif L3_PERSPECTIVE_CORRECTION >= 2
 				if (rowCount >= L3_PC_APPROX_LENGTH)
 				{
 					// init the linear interpolation to the next PC correct value
 
 					rowCount = 0;
 
+		#if L3_PERSPECTIVE_CORRECTION == 3
+					/* Not past the end of the row, z is not valid there */
+					const L3_Unit length = L3_clamp(rowLength - i, 1, L3_PC_APPROX_LENGTH);
+					const float lengthRecip = length == L3_PC_APPROX_LENGTH ?
+						1.0f / L3_PC_APPROX_LENGTH : 1.0f / length;
+					L3_Unit nextDepth, nextB0, nextB1;
+
+					L3_pcValuesAt(lRecipZ, recipZStep, b0OverZStep, lOverZ, b1OverZStep, i + length,
+						&nextDepth, &nextB0, &nextB1);
+					depthPC.stepScaled = (nextDepth - depthPC.valueScaled) * lengthRecip;
+					b0PC.stepScaled = (nextB0 - b0PC.valueScaled) * lengthRecip;
+					b1PC.stepScaled = (nextB1 - b1PC.valueScaled) * lengthRecip;
+		#else
 					L3_Unit nextI = i + L3_PC_APPROX_LENGTH;
 
 					if (nextI < rowLength)
@@ -2296,6 +2359,7 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 						b1PC.stepScaled =
 							-1 * b1PC.valueScaled / maxI;
 					}
+		#endif
 				}
 
 				p.depth = L3_getFastLerpValue(depthPC);
@@ -2334,7 +2398,7 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 						(lOverZ - L3_interpolateFrom0(lOverZ,i,rowLength))
 						* p.depth
 					) / (Z_RECIP_NUMERATOR / L3_F);
-	#elif L3_PERSPECTIVE_CORRECTION == 2
+	#elif L3_PERSPECTIVE_CORRECTION >= 2
 					*barycentric0 = L3_getFastLerpValue(b0PC);
 					*barycentric1 = L3_getFastLerpValue(b1PC);
 	#endif
@@ -2374,7 +2438,7 @@ void L3_drawTriangle(L3_TriangleInfo *triangleInfos, bool subtriangle)
 #if !L3_FLAT
 	#if L3_PERSPECTIVE_CORRECTION
 					i++;
-		#if L3_PERSPECTIVE_CORRECTION == 2
+		#if L3_PERSPECTIVE_CORRECTION >= 2
 					rowCount++;
 
 					L3_stepFastLerp(depthPC);

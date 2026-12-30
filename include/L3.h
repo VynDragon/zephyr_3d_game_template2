@@ -138,8 +138,14 @@ is an expensive operation! Possible values:
 1: Per-pixel perspective correction, accurate but very expensive.
 2: Approximation (computing only at every L3_PC_APPROX_LENGTHth pixel).
 	Quake-style approximation is used, which only computes the PC after
-	L3_PC_APPROX_LENGTH pixels. This is reasonably accurate and fast. */
+	L3_PC_APPROX_LENGTH pixels. This is reasonably accurate and fast.
+3: Same as 2 computed with floats: more accurate, with fewer divisions. Only
+	worth it with a FPU. */
+#ifdef CONFIG_FPU
+#define L3_PERSPECTIVE_CORRECTION 3
+#else
 #define L3_PERSPECTIVE_CORRECTION 2
+#endif
 
 /** Whether to compute depth for each pixel (fragment). Some other options
 may turn this on automatically. If you don't need depth information, turning
@@ -210,7 +216,7 @@ slightly different results.
 */
 #define L3_SIN_METHOD 3
 
-/** For L3_PERSPECTIVE_CORRECTION == 2, this specifies after how many pixels
+/** For L3_PERSPECTIVE_CORRECTION 2 and 3, this specifies after how many pixels
 PC is recomputed. Should be a power of two to keep up the performance.
 Smaller is nicer but slower. */
 #define L3_PC_APPROX_LENGTH 64
